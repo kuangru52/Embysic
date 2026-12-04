@@ -7,19 +7,35 @@ import android.os.Environment
 import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
+/**
+ * Application-scoped download helper.
+ * Public method signatures are kept compatible with the existing UI.
+ */
 object SongDownloader {
     private val executor = Executors.newFixedThreadPool(3)
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
 
-    private val progressMap = mutableMapOf<String, Int>()
-    private val listeners = mutableListOf<(String, Int) -> Unit>()
+    private val progressMap = ConcurrentHashMap<String, Int>()
+    private val listeners = CopyOnWriteArrayList<(String, Int) -> Unit>()
+    private val inFlight = HashSet<String>()
+    private val pendingCallbacks = HashMap<String, MutableList<(File?) -> Unit>>()
+    private val taskLock = Any()
 
     fun addProgressListener(listener: (String, Int) -> Unit) {
-        listeners.add(listener)
+        listeners.addIfAbsent(listener)
     }
 
     fun removeProgressListener(listener: (String, Int) -> Unit) {
@@ -32,118 +48,160 @@ object SongDownloader {
         if (progressMap[itemId] == 100) return true
         if (context == null) return false
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return false
-        val file = File(dir, "$itemId.aac")
-        return (file.exists()) && (file.length() > 0)
+        val file = File(dir, "${safeFileId(itemId)}.aac")
+        return file.isFile && file.length() > 0L
     }
 
-    /**
-     * 将歌曲下载到应用的私有下载目录 (转码为 AAC)
-     */
-    fun downloadSong(context: Context, itemId: String, baseUrl: String, token: String, userId: String, onComplete: (File?) -> Unit = {}) {
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return
-        if (!dir.exists()) dir.mkdirs()
-        
-        val outputFile = File(dir, "$itemId.aac")
-        if ((outputFile.exists()) && (outputFile.length() > 0)) {
-            Log.d("SongDownloader", "File already exists: $itemId")
+    /** Downloads an Emby audio stream transcoded to AAC into app-private storage. */
+    fun downloadSong(
+        context: Context,
+        itemId: String,
+        baseUrl: String,
+        token: String,
+        userId: String,
+        onComplete: (File?) -> Unit = {}
+    ) {
+        val appContext = context.applicationContext
+        val dir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        if (dir == null || (!dir.exists() && !dir.mkdirs())) {
+            onComplete(null)
+            return
+        }
+
+        val safeFileId = safeFileId(itemId)
+        val outputFile = File(dir, "$safeFileId.aac")
+        if (outputFile.isFile && outputFile.length() > 0L) {
             progressMap[itemId] = 100
             onComplete(outputFile)
             return
         }
 
+        synchronized(taskLock) {
+            val callbacks = pendingCallbacks.getOrPut(itemId) { mutableListOf() }
+            callbacks.add(onComplete)
+            if (!inFlight.add(itemId)) return
+        }
+
         executor.execute {
+            var resultFile: File? = null
+            val tempFile = File(dir, "$safeFileId.tmp")
             try {
-                // 设置初始状态为 1% 表示开始下载
                 progressMap[itemId] = 1
-                listeners.forEach { it(itemId, 1) }
+                notifyProgress(itemId, 1)
 
-                // 使用 Emby 的 universal 音频流接口进行转码并下载
-                // 重点：设置 Container=aac 和 AudioCodec=aac 强制服务器转码
-                val deviceId = MediaItemUtils.getDeviceId(context)
-                val url = StringBuilder("${if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"}emby/Audio/$itemId/universal")
-                    .append("?api_key=$token")
-                    .append("&UserId=$userId")
-                    .append("&DeviceId=$deviceId")
-                    .append("&MaxStreamingBitrate=256000")
-                    .append("&AudioBitrate=256000")
-                    .append("&Container=aac")
-                    .append("&AudioCodec=aac")
-                    .append("&TranscodingContainer=aac")
-                    .append("&TranscodingProtocol=http")
-                    .toString()
+                val normalizedBase = baseUrl.trimEnd('/') + "/"
+                val parsedBase = normalizedBase.toHttpUrlOrNull()
+                    ?: throw IllegalArgumentException("Invalid Emby server URL")
+                val url = parsedBase.newBuilder()
+                    .addPathSegment("emby")
+                    .addPathSegment("Audio")
+                    .addPathSegment(itemId)
+                    .addPathSegment("universal")
+                    .addQueryParameter("api_key", token)
+                    .addQueryParameter("UserId", userId)
+                    .addQueryParameter("DeviceId", MediaItemUtils.getDeviceId(appContext))
+                    .addQueryParameter("MaxStreamingBitrate", "256000")
+                    .addQueryParameter("AudioBitrate", "256000")
+                    .addQueryParameter("Container", "aac")
+                    .addQueryParameter("AudioCodec", "aac")
+                    .addQueryParameter("TranscodingContainer", "aac")
+                    .addQueryParameter("TranscodingProtocol", "http")
+                    .build()
 
-                Log.d("SongDownloader", "Starting transcoded download: $itemId from $url")
-                
+                // Authentication values are intentionally never logged.
                 val request = Request.Builder()
                     .url(url)
-                    .addHeader("X-Emby-Token", token)
+                    .header("X-Emby-Token", token)
                     .build()
-                
+
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        Log.e("SongDownloader", "Download failed: ${response.code} ${response.message}")
-                        progressMap.remove(itemId)
-                        listeners.forEach { it(itemId, 0) }
-                        onComplete(null)
-                        return@execute
+                        throw java.io.IOException("Emby download failed with HTTP ${response.code}")
                     }
-                    val body = response.body ?: run {
-                        progressMap.remove(itemId)
-                        listeners.forEach { it(itemId, 0) }
-                        onComplete(null)
-                        return@execute
-                    }
+                    val body = response.body ?: throw java.io.IOException("Empty download response")
                     val totalBytes = body.contentLength()
-                    
-                    val tempFile = File(dir, "$itemId.tmp")
                     var downloadedBytes = 0L
-                    var lastReportedProgress = 0
-                    
+                    var lastReportedProgress = 1
+
                     FileOutputStream(tempFile).use { output ->
                         body.byteStream().use { input ->
                             val buffer = ByteArray(64 * 1024)
-                            var bytesRead: Int
-                            while (input.read(buffer).also { bytesRead = it } != -1) {
-                                output.write(buffer, 0, bytesRead)
-                                downloadedBytes += bytesRead
-                                
-                                if (totalBytes > 0) {
-                                    val progress = ((downloadedBytes * 100) / totalBytes).toInt()
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                                downloadedBytes += count
+
+                                if (totalBytes > 0L) {
+                                    val progress = ((downloadedBytes * 100L) / totalBytes)
+                                        .toInt().coerceIn(1, 99)
                                     if (progress > lastReportedProgress) {
                                         lastReportedProgress = progress
                                         progressMap[itemId] = progress
-                                        listeners.forEach { it(itemId, progress) }
+                                        notifyProgress(itemId, progress)
                                     }
                                 }
                             }
                         }
+                        output.fd.sync()
                     }
-                    if (tempFile.renameTo(outputFile)) {
-                        Log.d("SongDownloader", "Successfully saved transcoded file: ${outputFile.absolutePath}")
-                        progressMap[itemId] = 100
-                        listeners.forEach { it(itemId, 100) }
-                        onComplete(outputFile)
-                    } else {
-                        progressMap.remove(itemId)
-                        listeners.forEach { it(itemId, 0) }
-                        onComplete(null)
+
+                    if (!tempFile.isFile || tempFile.length() <= 0L) {
+                        throw java.io.IOException("Downloaded file is empty")
                     }
+                    if (outputFile.exists() && !outputFile.delete()) {
+                        throw java.io.IOException("Unable to replace existing download")
+                    }
+                    if (!tempFile.renameTo(outputFile)) {
+                        throw java.io.IOException("Unable to finalize downloaded file")
+                    }
+                    resultFile = outputFile
                 }
+
+                progressMap[itemId] = 100
+                notifyProgress(itemId, 100)
             } catch (e: Exception) {
-                Log.e("SongDownloader", "Download error: ${e.message}")
+                tempFile.delete()
                 progressMap.remove(itemId)
-                listeners.forEach { it(itemId, 0) }
-                onComplete(null)
+                Log.w("SongDownloader", "Download failed for item $itemId (${e.javaClass.simpleName})")
+                notifyProgress(itemId, 0)
+            } finally {
+                tempFile.delete()
+                completeCallbacks(itemId, resultFile)
             }
         }
     }
 
-    /**
-     * 获取本地文件路径
-     */
+    private fun safeFileId(itemId: String): String =
+        itemId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(180).ifBlank { "unknown" }
+
+    private fun notifyProgress(itemId: String, progress: Int) {
+        listeners.forEach { listener ->
+            try {
+                listener(itemId, progress)
+            } catch (e: Exception) {
+                Log.w("SongDownloader", "Progress listener failed (${e.javaClass.simpleName})")
+            }
+        }
+    }
+
+    private fun completeCallbacks(itemId: String, file: File?) {
+        val callbacks = synchronized(taskLock) {
+            inFlight.remove(itemId)
+            pendingCallbacks.remove(itemId)?.toList().orEmpty()
+        }
+        callbacks.forEach { callback ->
+            try {
+                callback(file)
+            } catch (e: Exception) {
+                Log.w("SongDownloader", "Completion callback failed (${e.javaClass.simpleName})")
+            }
+        }
+    }
+
     fun getLocalFileUri(context: Context, itemId: String): android.net.Uri? {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return null
-        val file = File(dir, "$itemId.aac")
-        return if ((file.exists()) && (file.length() > 0)) android.net.Uri.fromFile(file) else null
+        val file = File(dir, "${safeFileId(itemId)}.aac")
+        return if (file.isFile && file.length() > 0L) android.net.Uri.fromFile(file) else null
     }
 }

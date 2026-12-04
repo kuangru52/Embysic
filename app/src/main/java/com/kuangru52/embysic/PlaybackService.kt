@@ -278,23 +278,36 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun reportStop(mediaId: String, extras: Bundle?, positionMs: Long, isEnded: Boolean) {
+        serviceScope.launch {
+            reportStopRequest(mediaId, extras, positionMs, isEnded)
+        }
+    }
+
+    private suspend fun reportStopRequest(
+        mediaId: String,
+        extras: Bundle?,
+        positionMs: Long,
+        isEnded: Boolean
+    ) {
         val itemId = getBaseMediaId(mediaId)
         val playSessionId = extras?.getString("play_session_id")
         val mediaSourceId = extras?.getString("media_source_id") ?: itemId
         val auth = getAuthHeader() ?: return
         val userId = getUserId() ?: return
-        
-        serviceScope.launch {
-            try {
-                if (isEnded) embyApi?.markPlayed(userId, itemId, auth)
-                embyApi?.reportPlaybackStop(
-                    auth,
-                    PlaybackReportInfo(
-                        ItemId = itemId, UserId = userId, PlaySessionId = playSessionId,
-                        MediaSourceId = mediaSourceId, PositionTicks = positionMs * 10000
-                    )
+
+        try {
+            if (isEnded) embyApi?.markPlayed(userId, itemId, auth)
+            embyApi?.reportPlaybackStop(
+                auth,
+                PlaybackReportInfo(
+                    ItemId = itemId, UserId = userId, PlaySessionId = playSessionId,
+                    MediaSourceId = mediaSourceId, PositionTicks = positionMs.coerceAtLeast(0L) * 10000
                 )
-            } catch (_: Exception) {}
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Playback reporting is best-effort and must not interrupt audio playback.
         }
     }
 
@@ -351,9 +364,25 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
-        if (lastReportedItemId != null) {
-            reportStop(lastReportedItemId!!, currentItemExtras, exoPlayer.currentPosition, false)
+        val finalItemId = lastReportedItemId
+        val finalExtras = currentItemExtras
+        val finalPosition = if (::exoPlayer.isInitialized) exoPlayer.currentPosition else lastKnownPositionMs
+
+        // reportStop() on the service scope was immediately cancelled here in the old
+        // implementation. Give the final best-effort report its own bounded lifetime.
+        if (finalItemId != null) {
+            val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            shutdownScope.launch {
+                try {
+                    withTimeoutOrNull(3_000L) {
+                        reportStopRequest(finalItemId, finalExtras, finalPosition, false)
+                    }
+                } finally {
+                    shutdownScope.cancel()
+                }
+            }
         }
+
         serviceScope.cancel()
         mediaSession?.run {
             player.release()

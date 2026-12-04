@@ -119,9 +119,7 @@ class MainActivity : AppCompatActivity() {
                     val requestBody = json.toString().toRequestBody("application/json".toMediaType())
 
                     val authHeader = "MediaBrowser Client=\"Embysic\", Device=\"${MediaItemUtils.getDeviceName(this@MainActivity)}\", DeviceId=\"${MediaItemUtils.getDeviceId(this@MainActivity)}\", Version=\"${BuildConfig.VERSION_NAME}\""
-                    Log.d("EmbyLogin", "Auth Header: $authHeader")
-                    Log.d("EmbyLogin", "URL: $url")
-                    Log.d("EmbyLogin", "Body: $json")
+                    // Never log authentication headers, login payloads, or credentials.
 
                     val request = Request.Builder()
                         .url(url)
@@ -129,21 +127,22 @@ class MainActivity : AppCompatActivity() {
                         .addHeader("X-Emby-Authorization", authHeader)
                         .build()
 
-                    val response = client.newCall(request).execute()
-                    val responseCode = response.code
-                    val responseMessage = response.message
-                    val responseBody = response.body?.string()
-                    
-                    if (response.isSuccessful) {
-                        Pair(true, responseBody)
-                    } else {
-                        Log.e("EmbyLogin", "HTTP Error: $responseCode $responseMessage - $responseBody")
-                        val displayError = if (!responseBody.isNullOrBlank()) {
-                            responseBody
+                    client.newCall(request).execute().use { response ->
+                        val responseCode = response.code
+                        val responseMessage = response.message
+                        val responseBody = response.body?.string()
+
+                        if (response.isSuccessful) {
+                            Pair(true, responseBody)
                         } else {
-                            "错误码: $responseCode $responseMessage"
+                            // The response body is returned to the UI, but must not be written to logs.
+                            val displayError = if (!responseBody.isNullOrBlank()) {
+                                responseBody
+                            } else {
+                                "错误码: $responseCode $responseMessage"
+                            }
+                            Pair(false, displayError)
                         }
-                        Pair(false, displayError)
                     }
                 }
 
@@ -164,8 +163,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     
                     Toast.makeText(this@MainActivity, "登录成功！", Toast.LENGTH_SHORT).show()
-                    Log.d("EmbyLogin", "Success: $responseBody")
-                    
+
                     @OptIn(UnstableApi::class)
                     val intent = Intent(this@MainActivity, HomeActivity::class.java)
                     intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -174,11 +172,11 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     val errorMsg = result.second ?: "服务器返回错误"
                     Toast.makeText(this@MainActivity, errorMsg, Toast.LENGTH_SHORT).show()
-                    Log.e("EmbyLogin", "Failed: $errorMsg")
+                    Log.w("EmbyLogin", "Authentication failed (HTTP/server response omitted)")
                 }
             } catch (e: Exception) {
                 Toast.makeText(this@MainActivity, "连接失败: ${e.message}", Toast.LENGTH_SHORT).show()
-                Log.e("EmbyLogin", "Error", e)
+                Log.e("EmbyLogin", "Login request failed (${e.javaClass.simpleName})")
             }
         }
     }

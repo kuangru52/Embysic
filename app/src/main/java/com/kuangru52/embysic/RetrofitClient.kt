@@ -54,11 +54,24 @@ object RetrofitClient {
             .create(NeteaseApiService::class.java)
     }
 
-    private var embyApiService: EmbyApiService? = null
-    private var currentServerUrl: String? = null
+    /** Shared connection pool and timeout policy for all Emby API calls. */
+    private val embyOkHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
+    @Volatile private var embyApiService: EmbyApiService? = null
+    @Volatile private var currentServerUrl: String? = null
+
+    @Synchronized
     fun getEmbyApiService(context: Context): EmbyApiService? {
-        val prefs = context.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE)
+        val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE)
         val serverUrl = prefs.getString("server_url", "") ?: ""
         if (serverUrl.isEmpty()) {
             embyApiService = null
@@ -72,6 +85,7 @@ object RetrofitClient {
         return try {
             val newService = Retrofit.Builder()
                 .baseUrl(baseUrl)
+                .client(embyOkHttpClient)
                 .addConverterFactory(GsonConverterFactory.create())
                 .build()
                 .create(EmbyApiService::class.java)

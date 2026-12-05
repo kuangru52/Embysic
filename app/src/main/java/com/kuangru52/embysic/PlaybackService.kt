@@ -18,6 +18,8 @@ import coil.request.ImageRequest
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Duration.Companion.seconds
 import java.io.File
 
@@ -38,8 +40,9 @@ class PlaybackService : MediaSessionService() {
     private var lastReportedItemId: String? = null
     private var currentItemExtras: Bundle? = null
     private var lastKnownPositionMs: Long = 0
-    private var isStartReported = false
-    private var currentReportingItemId: String? = null
+    // Serialize Emby reports so Start/Progress/Stop cannot race each other.
+    private val playbackReportMutex = Mutex()
+    private var lastStartReportedKey: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -111,10 +114,7 @@ class PlaybackService : MediaSessionService() {
                 lastReportedItemId = mediaItem.mediaId
                 currentItemExtras = mediaItem.mediaMetadata.extras
                 lastKnownPositionMs = 0
-                isStartReported = false
-                currentReportingItemId = null
-                
-                reportStart()
+                reportStart(mediaItem)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -240,7 +240,13 @@ class PlaybackService : MediaSessionService() {
         exoPlayer.replaceMediaItem(currentIndex, newItem)
     }
 
-    private fun getBaseMediaId(id: String): String = id.split("_").first()
+    private fun getBaseMediaId(id: String): String = id.substringBeforeLast("_").takeIf {
+        // Legacy media IDs append the clip start position: ItemId_startMs.
+        it.isNotEmpty() && id.substringAfterLast("_").toLongOrNull() != null
+    } ?: id
+
+    private fun getEmbyItemId(mediaId: String, extras: Bundle?): String =
+        extras?.getString("item_id")?.takeIf { it.isNotBlank() } ?: getBaseMediaId(mediaId)
 
     private fun getAuthHeader(): String? {
         val prefs = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
@@ -253,27 +259,37 @@ class PlaybackService : MediaSessionService() {
         return prefs.getString("user_id", null)
     }
 
-    private fun reportStart() {
-        val mediaId = exoPlayer.currentMediaItem?.mediaId ?: return
-        val extras = exoPlayer.currentMediaItem?.mediaMetadata?.extras ?: return
-        val itemId = getBaseMediaId(mediaId)
-        val playSessionId = extras.getString("play_session_id")
-        val mediaSourceId = extras.getString("media_source_id") ?: itemId
-        
+    private fun reportStart(mediaItem: MediaItem) {
+        // Capture the item/session now. Do not read exoPlayer.currentMediaItem later
+        // inside the coroutine: a fast track change could otherwise report the wrong song.
+        val extras = mediaItem.mediaMetadata.extras
+        val itemId = getEmbyItemId(mediaItem.mediaId, extras)
+        val playSessionId = extras?.getString("play_session_id")
+        val mediaSourceId = extras?.getString("media_source_id") ?: itemId
         val auth = getAuthHeader() ?: return
         val userId = getUserId() ?: return
-        
-        if (isStartReported && currentReportingItemId == itemId) return
+        val reportKey = "$itemId|${playSessionId.orEmpty()}|$mediaSourceId"
 
         serviceScope.launch {
-            try {
-                embyApi?.reportPlaybackStart(
-                    auth,
-                    PlaybackReportInfo(ItemId = itemId, UserId = userId, PlaySessionId = playSessionId, MediaSourceId = mediaSourceId)
-                )
-                isStartReported = true
-                currentReportingItemId = itemId
-            } catch (_: Exception) { }
+            playbackReportMutex.withLock {
+                if (lastStartReportedKey == reportKey) return@withLock
+                try {
+                    embyApi?.reportPlaybackStart(
+                        auth,
+                        PlaybackReportInfo(
+                            ItemId = itemId,
+                            UserId = userId,
+                            PlaySessionId = playSessionId,
+                            MediaSourceId = mediaSourceId
+                        )
+                    )
+                    lastStartReportedKey = reportKey
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best effort: playback must continue even if Emby reporting fails.
+                }
+            }
         }
     }
 
@@ -289,53 +305,85 @@ class PlaybackService : MediaSessionService() {
         positionMs: Long,
         isEnded: Boolean
     ) {
-        val itemId = getBaseMediaId(mediaId)
+        val itemId = getEmbyItemId(mediaId, extras)
         val playSessionId = extras?.getString("play_session_id")
         val mediaSourceId = extras?.getString("media_source_id") ?: itemId
         val auth = getAuthHeader() ?: return
         val userId = getUserId() ?: return
 
-        try {
-            if (isEnded) embyApi?.markPlayed(userId, itemId, auth)
-            embyApi?.reportPlaybackStop(
-                auth,
-                PlaybackReportInfo(
-                    ItemId = itemId, UserId = userId, PlaySessionId = playSessionId,
-                    MediaSourceId = mediaSourceId, PositionTicks = positionMs.coerceAtLeast(0L) * 10000
+        playbackReportMutex.withLock {
+            try {
+                if (isEnded) {
+                    // A failed "mark played" call should not suppress the stop report.
+                    try {
+                        embyApi?.markPlayed(userId, itemId, auth)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
+                embyApi?.reportPlaybackStop(
+                    auth,
+                    PlaybackReportInfo(
+                        ItemId = itemId,
+                        UserId = userId,
+                        PlaySessionId = playSessionId,
+                        MediaSourceId = mediaSourceId,
+                        PositionTicks = positionMs.coerceAtLeast(0L) * 10000
+                    )
                 )
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Playback reporting is best-effort and must not interrupt audio playback.
+                val reportKey = "$itemId|${playSessionId.orEmpty()}|$mediaSourceId"
+                if (lastStartReportedKey == reportKey) lastStartReportedKey = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Playback reporting is best-effort and must not interrupt audio playback.
+            }
         }
     }
 
     private fun startProgressReporting() {
         serviceScope.launch {
             while (isActive) {
-                if (exoPlayer.isPlaying) {
-                    val item = exoPlayer.currentMediaItem
-                    val extras = item?.mediaMetadata?.extras
-                    if (item != null) {
-                        val itemId = getBaseMediaId(item.mediaId)
-                        val playSessionId = extras?.getString("play_session_id")
-                        val mediaSourceId = extras?.getString("media_source_id") ?: itemId
-                        val auth = getAuthHeader()
-                        val userId = getUserId()
-                        
-                        if (auth != null && userId != null) {
-                            try {
-                                embyApi?.reportPlaybackProgress(
-                                    auth,
-                                    PlaybackProgressInfo(
-                                        ItemId = itemId, UserId = userId, PlaySessionId = playSessionId,
-                                        MediaSourceId = mediaSourceId, PositionTicks = exoPlayer.currentPosition * 10000,
-                                        IsPaused = !exoPlayer.playWhenReady
+                val item = exoPlayer.currentMediaItem
+                if (exoPlayer.isPlaying && item != null) {
+                    val extras = item.mediaMetadata.extras
+                    val itemId = getEmbyItemId(item.mediaId, extras)
+                    val playSessionId = extras?.getString("play_session_id")
+                    val mediaSourceId = extras?.getString("media_source_id") ?: itemId
+                    val auth = getAuthHeader()
+                    val userId = getUserId()
+                    val positionMs = exoPlayer.currentPosition
+
+                    if (auth != null && userId != null) {
+                        playbackReportMutex.withLock {
+                            // Skip a stale progress snapshot if the track changed while waiting.
+                            val current = exoPlayer.currentMediaItem
+                            val currentExtras = current?.mediaMetadata?.extras
+                            val stillSameSession = current != null &&
+                                getEmbyItemId(current.mediaId, currentExtras) == itemId &&
+                                currentExtras?.getString("play_session_id") == playSessionId
+
+                            if (stillSameSession) {
+                                try {
+                                    embyApi?.reportPlaybackProgress(
+                                        auth,
+                                        PlaybackProgressInfo(
+                                            ItemId = itemId,
+                                            UserId = userId,
+                                            PlaySessionId = playSessionId,
+                                            MediaSourceId = mediaSourceId,
+                                            PositionTicks = positionMs.coerceAtLeast(0L) * 10000,
+                                            IsPaused = !exoPlayer.playWhenReady
+                                        )
                                     )
-                                )
-                                lastKnownPositionMs = exoPlayer.currentPosition
-                            } catch (_: Exception) {}
+                                    lastKnownPositionMs = positionMs
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    // Progress reports are non-fatal.
+                                }
+                            }
                         }
                     }
                 }

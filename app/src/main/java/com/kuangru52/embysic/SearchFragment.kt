@@ -62,6 +62,9 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @UnstableApi
@@ -85,6 +88,7 @@ class SearchFragment : Fragment() {
     private lateinit var adapter: LibraryAdapter
 
     private var fragmentBackdrop: LayerBackdrop? = null
+    private var searchJob: Job? = null
 
     private var apiService: EmbyApiService? = null
     private var serverUrl = ""
@@ -489,19 +493,26 @@ class SearchFragment : Fragment() {
     }
 
     private fun performSearch(query: String) {
+        searchJob?.cancel()
+
         if (query.isBlank()) {
-            adapter.submitList(emptyList())
+            searchJob = null
+            if (::adapter.isInitialized) adapter.submitList(emptyList())
+            if (::progressBar.isInitialized) progressBar.visibility = View.GONE
             return
         }
 
         if (userId.isEmpty() || accessToken.isEmpty()) return
 
-        progressBar.visibility = View.VISIBLE
-        lifecycleScope.launch {
+        // Debounce rapid keystrokes and cancel the previous Retrofit request.
+        searchJob = lifecycleScope.launch {
+            delay(300)
+            val thisJob = coroutineContext[Job]
+            progressBar.visibility = View.VISIBLE
             try {
                 val response = apiService?.getItems(
                     userId = userId,
-                    searchTerm = query,
+                    searchTerm = query.trim(),
                     includeItemTypes = "Audio",
                     recursive = true,
                     limit = 50,
@@ -510,11 +521,16 @@ class SearchFragment : Fragment() {
                 val items = response?.Items ?: emptyList()
                 val ctx = context ?: return@launch
                 adapter.submitList(items, ctx)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("SearchFragment", "Search error", e)
                 Toast.makeText(context, getString(R.string.load_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
             } finally {
-                progressBar.visibility = View.GONE
+                // A cancelled older request must not hide the newer request's spinner.
+                if (searchJob === thisJob && ::progressBar.isInitialized) {
+                    progressBar.visibility = View.GONE
+                }
             }
         }
     }

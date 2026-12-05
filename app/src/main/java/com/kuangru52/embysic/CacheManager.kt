@@ -9,19 +9,26 @@ import java.io.File
 
 @UnstableApi
 object CacheManager {
+    @Volatile
     private var cache: SimpleCache? = null
 
+    /**
+     * SimpleCache must be process-wide and must not be constructed twice for the
+     * same directory. Synchronization protects concurrent service initialization.
+     */
+    @Synchronized
     fun getCache(context: Context): SimpleCache {
-        if (cache == null) {
-            val cacheDir = File(context.getExternalFilesDir(null), "music_cache")
-            if (!cacheDir.exists()) cacheDir.mkdirs()
-            
-            // 设置 1GB 缓存上限，超过后自动删除最早的文件 (LRU)
-            val evictor = LeastRecentlyUsedCacheEvictor(1024 * 1024 * 1024L) 
-            val databaseProvider = StandaloneDatabaseProvider(context)
-            
-            cache = SimpleCache(cacheDir, evictor, databaseProvider)
+        cache?.let { return it }
+
+        val appContext = context.applicationContext
+        val cacheRoot = appContext.getExternalFilesDir(null) ?: appContext.cacheDir
+        val cacheDir = File(cacheRoot, "music_cache")
+        if (!cacheDir.exists() && !cacheDir.mkdirs()) {
+            throw IllegalStateException("Unable to create music cache directory")
         }
-        return cache!!
+
+        val evictor = LeastRecentlyUsedCacheEvictor(1024L * 1024L * 1024L)
+        val databaseProvider = StandaloneDatabaseProvider(appContext)
+        return SimpleCache(cacheDir, evictor, databaseProvider).also { cache = it }
     }
 }

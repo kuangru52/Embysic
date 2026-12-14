@@ -91,6 +91,8 @@ class PlaybackService : MediaSessionService() {
                 .add(COMMAND_PLAY_PAUSE)
                 .add(COMMAND_SEEK_TO_NEXT)
                 .add(COMMAND_SEEK_TO_PREVIOUS)
+                .add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                 .add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                 .add(COMMAND_SEEK_BACK)
                 .add(COMMAND_SEEK_FORWARD)
@@ -308,7 +310,8 @@ class PlaybackService : MediaSessionService() {
                             UserId = userId,
                             PlaySessionId = playSessionId,
                             MediaSourceId = mediaSourceId,
-                            PlayMethod = playMethod(extras)
+                            PlayMethod = playMethod(extras),
+                            RepeatMode = PlaybackMode.repeatName()
                         )
                     )
                     lastStartReportedKey = reportKey
@@ -341,15 +344,8 @@ class PlaybackService : MediaSessionService() {
 
         playbackReportMutex.withLock {
             try {
-                if (isEnded) {
-                    // A failed "mark played" call should not suppress the stop report.
-                    try {
-                        embyApi?.markPlayed(userId, itemId, auth)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                    }
-                }
+                // 与官方客户端一致：不主动调 items/played。Emby 服务端会在进度到 ~90% 或收到
+                // 停止上报时自己把条目标成已播放，客户端再手点一次只会让播放次数多记一遍。
                 embyApi?.reportPlaybackStop(
                     auth,
                     PlaybackReportInfo(
@@ -358,7 +354,8 @@ class PlaybackService : MediaSessionService() {
                         PlaySessionId = playSessionId,
                         MediaSourceId = mediaSourceId,
                         PositionTicks = positionMs.coerceAtLeast(0L) * 10000,
-                        PlayMethod = playMethod(extras)
+                        PlayMethod = playMethod(extras),
+                        RepeatMode = PlaybackMode.repeatName()
                     )
                 )
                 val reportKey = "$itemId|${playSessionId.orEmpty()}|$mediaSourceId"
@@ -394,7 +391,8 @@ class PlaybackService : MediaSessionService() {
                             MediaSourceId = mediaSourceId,
                             PositionTicks = positionMs * 10000,
                             IsPaused = paused,
-                            PlayMethod = playMethod(extras)
+                            PlayMethod = playMethod(extras),
+                            RepeatMode = PlaybackMode.repeatName()
                         )
                     )
                     lastKnownPositionMs = positionMs
@@ -440,7 +438,8 @@ class PlaybackService : MediaSessionService() {
                                             MediaSourceId = mediaSourceId,
                                             PositionTicks = positionMs.coerceAtLeast(0L) * 10000,
                                             IsPaused = !exoPlayer.playWhenReady,
-                                            PlayMethod = playMethod(currentExtras)
+                                            PlayMethod = playMethod(currentExtras),
+                                            RepeatMode = PlaybackMode.repeatName()
                                         )
                                     )
                                     lastKnownPositionMs = positionMs
@@ -483,8 +482,9 @@ class PlaybackService : MediaSessionService() {
                     .build()
 
             val buttons = mutableListOf<CommandButton>()
-            if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)) {
-                buttons += button(Player.COMMAND_SEEK_TO_PREVIOUS, R.drawable.ic_skip_previous_vector, "上一首")
+            // 上一首 / 下一首用 *_MEDIA_ITEM 语义：直接切歌，而不是「先回到本曲开头」。
+            if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) {
+                buttons += button(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, R.drawable.ic_skip_previous_vector, "上一首")
             }
             if (player.isCommandAvailable(Player.COMMAND_SEEK_BACK)) {
                 buttons += button(Player.COMMAND_SEEK_BACK, R.drawable.ic_replay_10, "快退 10 秒")
@@ -492,8 +492,8 @@ class PlaybackService : MediaSessionService() {
             if (player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)) {
                 buttons += button(Player.COMMAND_SEEK_FORWARD, R.drawable.ic_forward_10, "快进 10 秒")
             }
-            if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)) {
-                buttons += button(Player.COMMAND_SEEK_TO_NEXT, R.drawable.ic_skip_next_vector, "下一首")
+            if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)) {
+                buttons += button(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, R.drawable.ic_skip_next_vector, "下一首")
             }
             return buttons
         }

@@ -1103,7 +1103,7 @@ private fun setupRecyclerView() {
         controller.prepare()
         controller.play()
 
-        (activity as? HomeActivity)?.updatePlaylistByMode(controller.shuffleModeEnabled)
+        (activity as? HomeActivity)?.updatePlaylistByMode(PlaybackMode.shuffle)
     }
 
     private fun playMusic(item: EmbyItem) {
@@ -1115,7 +1115,7 @@ private fun setupRecyclerView() {
         controller.prepare()
         controller.play()
         
-        (activity as? HomeActivity)?.updatePlaylistByMode(controller.shuffleModeEnabled)
+        (activity as? HomeActivity)?.updatePlaylistByMode(PlaybackMode.shuffle)
         (activity as? HomeActivity)?.showPlayer()
     }
 

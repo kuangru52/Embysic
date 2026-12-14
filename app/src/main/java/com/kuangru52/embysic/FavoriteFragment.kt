@@ -328,29 +328,25 @@ class FavoriteFragment : Fragment() {
 
     private fun playMusic(item: EmbyItem) {
         val controller = (activity as? HomeActivity)?.mediaController ?: return
-        
-        val currentRepeatMode = controller.repeatMode
-        val currentShuffleMode = controller.shuffleModeEnabled
 
         val currentMediaItem = controller.currentMediaItem
         val currentId = currentMediaItem?.mediaId
-        
+
         val isSameSong = item.Id == currentId
-        
+
         if (isSameSong) {
             controller.play()
         } else {
             val mediaItem = MediaItemUtils.buildMediaItem(requireContext(), item, serverUrl, accessToken, userId)
             controller.setMediaItem(mediaItem)
-            
+
             controller.prepare()
             controller.play()
 
-            (activity as? HomeActivity)?.updatePlaylistByMode(controller.shuffleModeEnabled)
+            (activity as? HomeActivity)?.updatePlaylistByMode(PlaybackMode.shuffle)
+            PlaybackMode.applyTo(controller)
         }
 
-        controller.repeatMode = currentRepeatMode
-        controller.shuffleModeEnabled = currentShuffleMode
         (activity as? HomeActivity)?.showPlayer()
     }
 

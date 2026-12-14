@@ -162,10 +162,10 @@ class TabletPlayerHandler(
             if (controller.isPlaying) controller.pause() else controller.play()
         }
         btnPrev?.setOnClickListener { 
-            controller.seekToPrevious()
+            controller.seekToPreviousMediaItem()
         }
         btnNext?.setOnClickListener { 
-            controller.seekToNext() 
+            controller.seekToNextMediaItem()
             controller.play()
         }
         btnPlayMode?.setOnClickListener { togglePlayMode() }
@@ -550,23 +550,42 @@ class TabletPlayerHandler(
     }
 
     private fun togglePlayMode() {
-        val isShuffle = controller.shuffleModeEnabled
-        val repeatMode = controller.repeatMode
+        // 单键循环：顺序 → 列表循环 → 单曲循环 → 随机，状态统一存进 PlaybackMode
+        val oldShuffle = PlaybackMode.shuffle
         val nextShuffle: Boolean
         val nextRepeat: Int
         val hint: String
         when {
-            isShuffle -> { nextShuffle = false; nextRepeat = Player.REPEAT_MODE_ONE; hint = activity.getString(R.string.repeat_one) }
-            repeatMode == Player.REPEAT_MODE_ONE -> { nextShuffle = false; nextRepeat = Player.REPEAT_MODE_ALL; hint = activity.getString(R.string.repeat_all) }
-            else -> { nextShuffle = true; nextRepeat = Player.REPEAT_MODE_ALL; hint = activity.getString(R.string.shuffle) }
+            oldShuffle -> {
+                nextShuffle = false
+                nextRepeat = Player.REPEAT_MODE_OFF
+                hint = activity.getString(R.string.repeat_off)
+            }
+            PlaybackMode.repeatMode == Player.REPEAT_MODE_OFF -> {
+                nextShuffle = false
+                nextRepeat = Player.REPEAT_MODE_ALL
+                hint = activity.getString(R.string.repeat_all)
+            }
+            PlaybackMode.repeatMode == Player.REPEAT_MODE_ALL -> {
+                nextShuffle = false
+                nextRepeat = Player.REPEAT_MODE_ONE
+                hint = activity.getString(R.string.repeat_one)
+            }
+            else -> {
+                nextShuffle = true
+                nextRepeat = Player.REPEAT_MODE_ALL
+                hint = activity.getString(R.string.shuffle)
+            }
         }
-        controller.shuffleModeEnabled = nextShuffle
+        PlaybackMode.setShuffle(activity, nextShuffle)
+        PlaybackMode.setRepeat(activity, nextRepeat)
+        if (controller.shuffleModeEnabled) controller.shuffleModeEnabled = false
         controller.repeatMode = nextRepeat
-        if (isShuffle != nextShuffle) (activity as? HomeActivity)?.updatePlaylistByMode(nextShuffle)
+        if (oldShuffle != nextShuffle) (activity as? HomeActivity)?.updatePlaylistByMode(nextShuffle)
         updatePlayModeUI(nextShuffle, nextRepeat, hint)
     }
 
-    private fun updatePlayModeIcon() { updatePlayModeUI(controller.shuffleModeEnabled, controller.repeatMode, null) }
+    private fun updatePlayModeIcon() { updatePlayModeUI(PlaybackMode.shuffle, PlaybackMode.repeatMode, null) }
 
     private fun updatePlayModeUI(shuffleEnabled: Boolean, repeatMode: Int, hint: String?) {
         val resId = when {

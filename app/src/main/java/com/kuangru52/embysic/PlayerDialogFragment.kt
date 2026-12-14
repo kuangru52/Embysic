@@ -310,7 +310,7 @@ fun PlayerComposeScreen(
     var currentPosition by remember { mutableLongStateOf(player.currentPosition) }
     var duration by remember { mutableLongStateOf(player.duration) }
     var repeatMode by remember { mutableIntStateOf(player.repeatMode) }
-    var shuffleMode by remember { mutableStateOf(player.shuffleModeEnabled) }
+    var shuffleMode by remember { mutableStateOf(PlaybackMode.shuffle) }
 
     var isLyricsVisible by remember { mutableStateOf(false) }
     var lyricsLines by remember { mutableStateOf<List<LrcLine>>(emptyList()) }
@@ -351,7 +351,6 @@ fun PlayerComposeScreen(
             }
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
             override fun onRepeatModeChanged(rm: Int) { repeatMode = rm }
-            override fun onShuffleModeEnabledChanged(sh: Boolean) { shuffleMode = sh }
             override fun onMediaMetadataChanged(metadata: androidx.media3.common.MediaMetadata) {
                 currentItem = player.currentMediaItem
             }
@@ -924,9 +923,11 @@ fun PlayerComposeScreen(
                     // 1. 随机播放：只在「打乱/不被打乱」之间切换，不动循环模式
                     IconButton(
                         onClick = {
-                            val nextShuffle = !shuffleMode
-                            player.shuffleModeEnabled = nextShuffle
+                            // 与官方一致：随机=把当前队列重排一次，ExoPlayer 自身随机保持关闭
+                            val nextShuffle = !PlaybackMode.shuffle
+                            PlaybackMode.setShuffle(context, nextShuffle)
                             shuffleMode = nextShuffle
+                            player.shuffleModeEnabled = false
                             (activity as? HomeActivity)?.updatePlaylistByMode(nextShuffle)
                             showHint(
                                 context.getString(
@@ -944,14 +945,11 @@ fun PlayerComposeScreen(
                         )
                     }
 
-                    // 2. 循环模式：顺序播放 → 列表循环 → 单曲循环 → 顺序播放
+                    // 2. 循环模式：顺序播放 → 列表循环 → 单曲循环 → 顺序播放（与官方一致）
                     IconButton(
                         onClick = {
-                            val nextRepeat = when (repeatMode) {
-                                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                                Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
-                                else -> Player.REPEAT_MODE_ALL
-                            }
+                            val nextRepeat = PlaybackMode.nextRepeatMode()
+                            PlaybackMode.setRepeat(context, nextRepeat)
                             player.repeatMode = nextRepeat
                             repeatMode = nextRepeat
                             showHint(
@@ -1002,7 +1000,7 @@ fun PlayerComposeScreen(
             ) {
                 IconButton(
                     onClick = {
-                        player.seekToPrevious()
+                        player.seekToPreviousMediaItem()
                         player.play()
                     },
                     modifier = Modifier.size(48.dp)
@@ -1040,7 +1038,7 @@ fun PlayerComposeScreen(
 
                 IconButton(
                     onClick = {
-                        player.seekToNext()
+                        player.seekToNextMediaItem()
                         player.play()
                     },
                     modifier = Modifier.size(48.dp)

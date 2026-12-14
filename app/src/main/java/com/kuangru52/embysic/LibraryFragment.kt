@@ -704,32 +704,25 @@ class LibraryFragment : Fragment() {
 
     private fun playMusic(item: EmbyItem) {
         val controller = (activity as? HomeActivity)?.mediaController ?: return
-        
-        // 备份当前模式
-        val currentRepeatMode = controller.repeatMode
-        val currentShuffleMode = controller.shuffleModeEnabled
 
         val currentMediaItem = controller.currentMediaItem
         val currentId = currentMediaItem?.mediaId
         val isSameSong = item.Id == currentId
-        
+
         if (isSameSong) {
             controller.play()
         } else {
             // 构建一个只包含当前歌曲的列表，然后通过 updatePlaylistByMode 自动拉取同文件夹列表
             val mediaItem = MediaItemUtils.buildMediaItem(requireContext(), item, serverUrl, accessToken, userId)
             controller.setMediaItem(mediaItem)
-            
+
             controller.prepare()
             controller.play()
 
-            // 无论当前模式是什么，都根据当前模式更新为同文件夹或随机列表
-            (activity as? HomeActivity)?.updatePlaylistByMode(controller.shuffleModeEnabled)
+            // 播放模式统一由 PlaybackMode 持有（跨启动保留），这里不再临时改写播放器状态
+            (activity as? HomeActivity)?.updatePlaylistByMode(PlaybackMode.shuffle)
+            PlaybackMode.applyTo(controller)
         }
-
-        // 核心修正：在 Media3 更新列表后，强制写回之前的播放模式，防止其重置为列表循环
-        controller.repeatMode = currentRepeatMode
-        controller.shuffleModeEnabled = currentShuffleMode
 
         (activity as? HomeActivity)?.showPlayer()
     }
@@ -746,9 +739,11 @@ class LibraryFragment : Fragment() {
         controller.prepare()
         controller.play()
 
+        // 专辑「随机播放」= 把这张专辑的队列洗一次牌，并记住随机状态（与官方一致）
+        PlaybackMode.setShuffle(requireContext(), shuffle)
+        controller.shuffleModeEnabled = false
         (activity as? HomeActivity)?.updatePlaylistByMode(shuffle)
-        controller.shuffleModeEnabled = shuffle
-        controller.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+        PlaybackMode.applyTo(controller)
     }
 
     private fun loadPrefs() {

@@ -408,12 +408,14 @@ class HomeActivity : AppCompatActivity() {
                 val controller = controllerFuture?.get() ?: return@addListener
                 mediaController = controller
 
+                // 与 Emby 官方客户端一致：随机 / 循环属于持久化的播放模式，启动时原样恢复，
+                // 不再强制重置成「列表循环 + 不随机」。
+                PlaybackMode.applyTo(controller)
+
                 if (controller.currentMediaItem == null) {
                     restoreLastPlayedItem(controller)
                 } else {
-                    controller.repeatMode = Player.REPEAT_MODE_ALL
-                    controller.shuffleModeEnabled = false
-                    updatePlaylistByMode(isShuffle = false)
+                    updatePlaylistByMode(PlaybackMode.shuffle)
                 }
 
                 if (isTablet) {
@@ -463,7 +465,7 @@ class HomeActivity : AppCompatActivity() {
                 val folderResponse = service.getItems(
                     userId = userId,
                     parentId = parentId,
-                    sortBy = if (isShuffle) "Random" else "SortName",
+                    sortBy = "SortName",
                     sortOrder = "Ascending",
                     auth = authHeader,
                 )
@@ -481,16 +483,27 @@ class HomeActivity : AppCompatActivity() {
                 val afterItems = mutableListOf<MediaItem>()
 
                 if (splitIndex > 0) {
+                    // 随机只在这里洗一次牌：队列顺序即播放顺序，上一首/下一首严格按队列走
+                    val beforeOrder = if (isShuffle) {
+                        folderItems.subList(0, splitIndex).shuffled()
+                    } else {
+                        folderItems.subList(0, splitIndex)
+                    }
                     beforeItems.addAll(
-                        folderItems.subList(0, splitIndex).map {
+                        beforeOrder.map {
                             MediaItemUtils.buildMediaItem(this@HomeActivity, it, serverUrl, accessToken, userId)
                         },
                     )
                 }
 
                 if (splitIndex < (folderItems.size - 1)) {
+                    val afterOrder = if (isShuffle) {
+                        folderItems.subList(splitIndex + 1, folderItems.size).shuffled()
+                    } else {
+                        folderItems.subList(splitIndex + 1, folderItems.size)
+                    }
                     afterItems.addAll(
-                        folderItems.subList(splitIndex + 1, folderItems.size).map {
+                        afterOrder.map {
                             MediaItemUtils.buildMediaItem(this@HomeActivity, it, serverUrl, accessToken, userId)
                         },
                     )
@@ -518,6 +531,12 @@ class HomeActivity : AppCompatActivity() {
 
                     if (controller.playbackState == Player.STATE_IDLE) {
                         controller.prepare()
+                    }
+
+                    // 队列顺序本身就是随机结果，ExoPlayer 自带的随机必须保持关闭，否则两套随机互相打架
+                    if (controller.shuffleModeEnabled) controller.shuffleModeEnabled = false
+                    if (controller.repeatMode != PlaybackMode.repeatMode) {
+                        controller.repeatMode = PlaybackMode.repeatMode
                     }
                 }
             } catch (_: Exception) {

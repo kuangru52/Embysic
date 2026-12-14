@@ -78,6 +78,9 @@ class MainActivity : AppCompatActivity() {
         // 设置播放模式默认值：默认源码直连（Static=true 支持 Range，进度条才能精确拖动）
         MediaItemUtils.isForceDirectMode = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
             .getBoolean("play_force_direct", true)
+
+        // 随机 / 循环模式跨启动保留（与 Emby 官方客户端一致），默认不随机、不循环
+        PlaybackMode.restore(this)
         
         // 沉浸式与键盘适配
         WindowCompat.setDecorFitsSystemWindows(window, false)

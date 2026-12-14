@@ -5,15 +5,12 @@ package com.kuangru52.embysic
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.View
 import androidx.compose.ui.platform.ComposeView
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -42,7 +39,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.load
-import jp.wasabeef.transformers.coil.BlurTransformation
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.kyant.backdrop.backdrops.LayerBackdrop
@@ -66,8 +62,6 @@ class HomeActivity : AppCompatActivity() {
     private var isPlayerShown = false
 
     var tuningTarget by mutableStateOf("dock")
-    var wallpaperVersion by mutableIntStateOf(0)
-    var wallpaperBackdrop: LayerBackdrop? by mutableStateOf(null)
     var homeBackdrop: LayerBackdrop? by mutableStateOf(null)
 
     // 播放页 ⇄ 迷你播放条 的容器变换：1 = 迷你条完全露出，0 = 播放页完全展开
@@ -77,9 +71,6 @@ class HomeActivity : AppCompatActivity() {
     var themeMode by mutableStateOf("system")
     var appLanguage by mutableStateOf("system")
     var isDevMode by mutableStateOf(value = false)
-
-    // 全局壁纸模糊度 (100% 独立，绝不混淆或影响底栏 glassBlurRadius)
-    var wallpaperBlurRadius by mutableFloatStateOf(18f)
 
     // 底栏专属 3D 玻璃参数
     var glassCornerRadius by mutableFloatStateOf(38f)
@@ -181,7 +172,6 @@ class HomeActivity : AppCompatActivity() {
         prefs.edit().putString("app_theme_mode", "system").apply()
         appLanguage = prefs.getString("app_language", "system") ?: "system"
         isDevMode = prefs.getBoolean("developer_mode", false)
-        wallpaperBlurRadius = prefs.getFloat("wallpaper_blur_radius", prefs.getFloat("glass_blur_radius", 18f))
 
         glassCornerRadius = prefs.getFloat("glass_corner_radius", 38f)
         glassBlurRadius = prefs.getFloat("glass_blur_radius", 18f)
@@ -346,7 +336,6 @@ class HomeActivity : AppCompatActivity() {
         setupMediaController()
         setupFragmentLifecycleListener()
         updateStatusBarIcons()
-        updateWallpaper()
         checkUpdate()
 
         onBackPressedDispatcher.addCallback(
@@ -426,7 +415,6 @@ class HomeActivity : AppCompatActivity() {
                     controller.addListener(
                         object : Player.Listener {
                             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                                updateBackground(mediaItem)
                                 mediaItem?.let {
                                     saveLastPlayedMetadata(it)
                                 }
@@ -439,7 +427,6 @@ class HomeActivity : AppCompatActivity() {
                         },
                     )
                     PlaybackUiState.isPlaying = controller.isPlaying
-                    updateBackground(controller.currentMediaItem)
                 }
 
                 if (intent.getBooleanExtra("show_player", false)) {
@@ -544,47 +531,12 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
-    fun applyWallpaperBlur(imageView: ImageView) {
-        val blurPx = wallpaperBlurRadius.coerceIn(0f, 100f)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            imageView.setRenderEffect(
-                if (blurPx > 0.1f) RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP) else null
-            )
-        }
-    }
-
-    fun updateWallpaperBlurLive(blurRadius: Float) {
-        wallpaperBlurRadius = blurRadius
-        val blurPx = blurRadius.coerceIn(0f, 100f)
-        val rootContent = (window?.decorView as? android.view.ViewGroup) ?: return
-        val backgroundViews = mutableListOf<ImageView>()
-        fun findAllBgViews(v: View) {
-            if (v is ImageView && (v.id == R.id.ivBlurBackground || v.id == R.id.ivFragmentBackground)) {
-                backgroundViews.add(v)
-            } else if (v is android.view.ViewGroup) {
-                for (i in 0 until v.childCount) {
-                    findAllBgViews(v.getChildAt(i))
-                }
-            }
-        }
-        findAllBgViews(rootContent)
-
-        for (iv in backgroundViews) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                iv.setRenderEffect(
-                    if (blurPx > 0.1f) RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP) else null
-                )
-            }
-        }
-    }
-
     fun updateAppTheme(mode: String) {
         themeMode = mode
         getSharedPreferences("embysic_prefs", MODE_PRIVATE).edit {
             putString("app_theme_mode", mode)
         }
         updateStatusBarIcons()
-        updateWallpaper()
     }
 
     fun updateAppLanguage(langCode: String) {
@@ -594,90 +546,6 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
-    fun updateWallpaper() {
-        val mode = WallpaperManager.getMode(this)
-        val blurPx = wallpaperBlurRadius.coerceIn(0f, 100f)
-        val isDark = isAppDark()
-
-        lifecycleScope.launch {
-            val rootContent = window?.decorView as? android.view.ViewGroup ?: return@launch
-            val backgroundViews = mutableListOf<ImageView>()
-            fun findAllBgViews(v: View) {
-                if (v is ImageView && (v.id == R.id.ivBlurBackground || v.id == R.id.ivFragmentBackground)) {
-                    backgroundViews.add(v)
-                } else if (v is android.view.ViewGroup) {
-                    for (i in 0 until v.childCount) {
-                        findAllBgViews(v.getChildAt(i))
-                    }
-                }
-            }
-            findAllBgViews(rootContent)
-
-            if (mode == "none") {
-                // Honey Bead：不铺底色，直接隐藏壁纸层，让 HoneyGlowBackdrop 透出来
-                for (iv in backgroundViews) {
-                    iv.visibility = View.GONE
-                    iv.alpha = 1.0f
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        iv.setRenderEffect(null)
-                    }
-                }
-                return@launch
-            }
-
-            val source = WallpaperManager.getActiveWallpaperSource(this@HomeActivity)
-            for (iv in backgroundViews) {
-                iv.visibility = View.VISIBLE
-                iv.alpha = if (iv.id == R.id.ivBlurBackground) 0.6f else 1.0f
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    iv.setRenderEffect(
-                        if (blurPx > 0.1f) RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP) else null
-                    )
-                }
-                if (source is Int) {
-                    iv.setImageResource(source)
-                    wallpaperVersion++
-                } else {
-                    iv.load(source) {
-                        crossfade(enable = false)
-                        allowHardware(enable = false)
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                            transformations(BlurTransformation(this@HomeActivity, blurPx.toInt().coerceIn(1, 100), 4))
-                        }
-                        listener(
-                            onSuccess = { _, _ ->
-                                wallpaperVersion++
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun updateBackground(item: MediaItem?) {
-        if (WallpaperManager.getMode(this) != "default") {
-            updateWallpaper()
-            return
-        }
-        val ivBlurBackground = findViewById<ImageView>(R.id.ivBlurBackground) ?: return
-        
-        val fallbackUrl = "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?q=80&w=1920"
-        val backgroundData: Any = if (isTablet) {
-            val metadata = item?.mediaMetadata
-            val mediaId = item?.mediaId
-            val artworkUri = metadata?.artworkUri
-            val prefs = getSharedPreferences("netease_covers", MODE_PRIVATE)
-            val cachedCover = mediaId?.let { prefs.getString(it, null) }
-            cachedCover?.toUri() ?: artworkUri ?: fallbackUrl
-        } else {
-            fallbackUrl
-        }
-
-        ivBlurBackground.load(backgroundData) {
-            crossfade(enable = true)
-        }
-    }
 
     fun saveLastPlayedMetadata(item: MediaItem) {
         val prefs = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
@@ -882,7 +750,6 @@ class HomeActivity : AppCompatActivity() {
                         contrast = glassContrast,
                         whitePoint = glassWhitePoint,
                         onParamChange = { radius, blur, amount, height, bleed, opacity, chroma, cnt, wp ->
-                            val blurChanged = glassBlurRadius != blur
                             glassCornerRadius = radius
                             glassBlurRadius = blur
                             glassRefractionAmount = amount
@@ -892,9 +759,6 @@ class HomeActivity : AppCompatActivity() {
                             glassChromaMultiplier = chroma
                             glassContrast = cnt
                             glassWhitePoint = wp
-                            if (blurChanged) {
-                                updateWallpaper()
-                            }
                         },
                         onReset = {
                             glassCornerRadius = 38f
@@ -906,7 +770,6 @@ class HomeActivity : AppCompatActivity() {
                             glassChromaMultiplier = 1.5f
                             glassContrast = 0.15f
                             glassWhitePoint = 0.20f
-                            updateWallpaper()
                         },
                         onSave = {
                             getSharedPreferences("embysic_prefs", MODE_PRIVATE).edit {
@@ -1063,23 +926,20 @@ fun HomeScreen(
     onContainerReady: () -> Unit = {},
 ) {
     val isPreview = LocalInspectionMode.current
-    val wallpaperBackdrop = rememberLayerBackdrop()
     val homeBackdrop = rememberLayerBackdrop()
     val homeContext = LocalContext.current
     val homeActivity = remember(homeContext) { homeContext.findHomeActivity() }
     val currentIsDark = if (isTabletLandscape) true else isDark
-    val currentWallpaperVersion = homeActivity?.wallpaperVersion ?: 0
 
     SideEffect {
-        homeActivity?.wallpaperBackdrop = wallpaperBackdrop
         homeActivity?.homeBackdrop = homeBackdrop
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 0: Honey Bead 底色光晕（无壁纸模式下就是整页底）
+        // Layer 0: Honey Bead 底色光晕（整页底）
         HoneyGlowBackdrop(isDark = currentIsDark, modifier = Modifier.fillMaxSize())
 
-        // Layer 1 (底层): 壁纸 + 歌曲列表容器 -> 挂载 Modifier.layerBackdrop(homeBackdrop) 实时抓取像素画面供底栏采样！
+        // Layer 1 (底层): 页面容器 -> 挂载 Modifier.layerBackdrop(homeBackdrop) 实时抓取像素画面供底栏采样！
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1088,25 +948,7 @@ fun HomeScreen(
             if (isPreview) {
                 HoneyGlowBackdrop(isDark = currentIsDark, modifier = Modifier.fillMaxSize())
             } else {
-                // 1.1 壁纸底层 -> 挂载 layerBackdrop(wallpaperBackdrop) 专门捕获壁纸图像供卡片采样！
-                key(currentWallpaperVersion) {
-                    AndroidView(
-                        factory = { context ->
-                            ImageView(context).apply {
-                                id = R.id.ivBlurBackground
-                                scaleType = ImageView.ScaleType.CENTER_CROP
-                            }
-                        },
-                        update = { iv ->
-                            (iv.context as? HomeActivity)?.updateWallpaper()
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (!isPreview) Modifier.layerBackdrop(wallpaperBackdrop) else Modifier),
-                    )
-                }
-
-                // 1.2 Fragment 容器（包含 LibraryFragment, RecentFragment, SwipeBackLayout 等）
+                // 1.1 Fragment 容器（包含 LibraryFragment, RecentFragment, SwipeBackLayout 等）
                 AndroidView(
                     factory = { context ->
                         FrameLayout(context).apply {

@@ -31,7 +31,6 @@ class TabletPlayerHandler(
     private var tvTitle: TextView? = null
     private var tvArtist: TextView? = null
     private var ivAlbumArt: ImageView? = null
-    private var ivBlurBackground: ImageView? = null
     private var ivNeedle: ImageView? = null
     private var rlDisc: View? = null
     private var btnPlayPause: ImageView? = null
@@ -80,7 +79,6 @@ class TabletPlayerHandler(
         tvTitle = root.findViewById(R.id.tvTitle)
         tvArtist = root.findViewById(R.id.tvArtist)
         ivAlbumArt = root.findViewById(R.id.ivAlbumArt)
-        ivBlurBackground = root.findViewById(R.id.ivBlurBackground)
         ivNeedle = root.findViewById(R.id.ivNeedle)
         rlDisc = root.findViewById(R.id.rlDisc)
         btnPlayPause = root.findViewById(R.id.btnPlayPause)
@@ -251,14 +249,12 @@ class TabletPlayerHandler(
 
     private fun updateMetadata(item: MediaItem?) {
         val isDark = (activity as? HomeActivity)?.isDarkForce() ?: true
-        (activity as? HomeActivity)?.updateBackground(item)
         
         if (item == null) {
             tvTitle?.text = activity.getString(R.string.not_playing)
             tvArtist?.text = ""
             tvAudioQuality?.visibility = View.GONE
             ivAlbumArt?.setImageResource(R.drawable.disk)
-            ivBlurBackground?.setImageDrawable(null)
             return
         }
         val metadata = item.mediaMetadata
@@ -388,7 +384,6 @@ class TabletPlayerHandler(
                             crossfade(600)
                             placeholder(R.drawable.disk)
                         }
-                        updateBlurBackground(source)
                     }
                 },
                 onLyricsReady = { lines ->
@@ -397,13 +392,6 @@ class TabletPlayerHandler(
                     }
                 },
             )
-        }
-    }
-
-    private fun updateBlurBackground(source: Any?) {
-        if (source == null) return
-        (activity as? HomeActivity)?.findViewById<ImageView>(R.id.ivBlurBackground)?.load(source) {
-            crossfade(600)
         }
     }
 
@@ -475,9 +463,8 @@ class TabletPlayerHandler(
                         if ((!imageUrl.isNullOrEmpty()) && (currentTag != imageUrl)) {
                             ivAlbumArt?.load(imageUrl.toUri()) {
                                 crossfade(600)
-                                listener(onSuccess = { _, _ -> 
-                                    ivAlbumArt?.setTag(R.id.ivAlbumArt, imageUrl) 
-                                    updateBlurBackground(imageUrl.toUri())
+                                listener(onSuccess = { _, _ ->
+                                    ivAlbumArt?.setTag(R.id.ivAlbumArt, imageUrl)
                                 })
                             }
                         }

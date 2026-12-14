@@ -9,7 +9,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,7 +50,6 @@ class RecentFragment : Fragment() {
         return super.onCreateAnimation(transit, enter, nextAnim)
     }
 
-    private lateinit var ivFragmentBackground: ImageView
     private lateinit var recyclerView: RecyclerView
     private lateinit var progressBar: ProgressBar
 
@@ -92,7 +90,6 @@ class RecentFragment : Fragment() {
             val homeActivity = androidx.compose.runtime.remember(context) { context.findHomeActivity() }
 
             androidx.compose.runtime.SideEffect {
-                homeActivity?.wallpaperBackdrop = recentBackdrop
                 homeActivity?.homeBackdrop = recentBackdrop
             }
 
@@ -102,27 +99,8 @@ class RecentFragment : Fragment() {
             Box(modifier = Modifier.fillMaxSize().layerBackdrop(recentBackdrop)) {
                 val fgIsDark = homeActivity?.isAppDark() ?: false
 
-                // 0. Honey Bead 底色光晕（无壁纸模式下作为页面底）
                 HoneyGlowBackdrop(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
 
-                // 1. 全屏壁纸底层（无壁纸模式下 GONE）
-                AndroidView(
-                    factory = { ctx ->
-                        ImageView(ctx).apply {
-                            id = R.id.ivFragmentBackground
-                            scaleType = ImageView.ScaleType.CENTER_CROP
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                            )
-                            ivFragmentBackground = this
-                            syncBackground()
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                // 1.5 Honey Bead 顶部光洗：压在壁纸之上，让页头始终是蜂蜜色
                 HoneyGlowWash(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
 
                 // 2. 前景 Interaction 层：RecyclerView 列表与 ProgressBar
@@ -221,52 +199,9 @@ class RecentFragment : Fragment() {
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             updatePlaybackState(mediaItem)
-            syncBackground()
         }
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             updatePlaybackState((activity as? HomeActivity)?.mediaController?.currentMediaItem)
-        }
-    }
-
-    internal fun syncBackground() {
-        if (!isAdded || !::ivFragmentBackground.isInitialized) return
-
-        val homeActivity = activity as? HomeActivity
-        if (WallpaperManager.getMode(requireContext()) == "none") {
-            // Honey Bead：无壁纸模式直接让底层的 HoneyGlowBackdrop 露出来
-            ivFragmentBackground.visibility = View.GONE
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                ivFragmentBackground.setRenderEffect(null)
-            }
-            return
-        }
-
-        val isTabletLandscape = ((resources.configuration.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK) >= Configuration.SCREENLAYOUT_SIZE_LARGE)
-                && (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-
-        if (isTabletLandscape) {
-            ivFragmentBackground.visibility = View.GONE
-            return
-        }
-
-        val activityBg = homeActivity?.findViewById<ImageView>(R.id.ivBlurBackground)
-        if ((activityBg != null) && (activityBg.drawable != null)) {
-            ivFragmentBackground.setImageDrawable(activityBg.drawable.constantState?.newDrawable() ?: activityBg.drawable)
-            ivFragmentBackground.alpha = 1.0f
-            ivFragmentBackground.visibility = View.VISIBLE
-            homeActivity.applyWallpaperBlur(ivFragmentBackground)
-        } else {
-            lifecycleScope.launch {
-                val ctx = context ?: return@launch
-                val source = WallpaperManager.getActiveWallpaperSource(ctx)
-                ivFragmentBackground.load(source) {
-                    crossfade(enable = false)
-                    allowHardware(enable = false)
-                }
-                ivFragmentBackground.alpha = 1.0f
-                ivFragmentBackground.visibility = View.VISIBLE
-                homeActivity?.applyWallpaperBlur(ivFragmentBackground)
-            }
         }
     }
 
@@ -403,7 +338,6 @@ class RecentFragment : Fragment() {
         super.onResume()
         (activity as? HomeActivity)?.mediaController?.addListener(playerListener)
         updatePlaybackState((activity as? HomeActivity)?.mediaController?.currentMediaItem)
-        syncBackground()
     }
 
     override fun onPause() {

@@ -51,7 +51,6 @@ class LibraryFragment : Fragment() {
         return super.onCreateAnimation(transit, enter, nextAnim)
     }
 
-    private lateinit var ivFragmentBackground: android.widget.ImageView
     private lateinit var recyclerView: RecyclerView
 
     // 列表滚动联动页头收缩
@@ -118,7 +117,6 @@ class LibraryFragment : Fragment() {
             val homeActivity = remember(context) { context.findHomeActivity() }
 
             androidx.compose.runtime.SideEffect {
-                homeActivity?.wallpaperBackdrop = libraryBackdrop
                 homeActivity?.homeBackdrop = libraryBackdrop
             }
 
@@ -143,20 +141,7 @@ class LibraryFragment : Fragment() {
                 // 0. Honey Bead 底色光晕
                 HoneyGlowBackdrop(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
 
-                // 1. 全屏壁纸底层（无壁纸模式下 GONE，露出 HoneyGlowBackdrop）
-                androidx.compose.ui.viewinterop.AndroidView(
-                    factory = { context ->
-                        android.widget.ImageView(context).apply {
-                            id = R.id.ivFragmentBackground
-                            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                            ivFragmentBackground = this
-                            syncBackground()
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                // 1.5 Honey Bead 顶部光洗
+                // 1. Honey Bead 顶部光洗
                 HoneyGlowWash(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
                 }
 
@@ -255,7 +240,6 @@ class LibraryFragment : Fragment() {
                             insets
                         }
 
-                        syncBackground()
                         setupRecyclerView()
                         loadPrefs()
                         initApiService()
@@ -391,7 +375,6 @@ class LibraryFragment : Fragment() {
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             updatePlaybackState(mediaItem)
-            syncBackground()
         }
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             updatePlaybackState((activity as? HomeActivity)?.mediaController?.currentMediaItem)
@@ -401,47 +384,6 @@ class LibraryFragment : Fragment() {
         }
     }
 
-    internal fun syncBackground() {
-        if (!isAdded || !::ivFragmentBackground.isInitialized) return
-
-        val homeActivity = activity as? HomeActivity
-        if (WallpaperManager.getMode(requireContext()) == "none") {
-            // Honey Bead：露出底层 HoneyGlowBackdrop
-            ivFragmentBackground.visibility = View.GONE
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                ivFragmentBackground.setRenderEffect(null)
-            }
-            return
-        }
-
-        val isTabletLand = (resources.configuration.smallestScreenWidthDp >= 600) &&
-                          (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
-        
-        if (isTabletLand) {
-            ivFragmentBackground.visibility = View.GONE
-            return
-        }
-
-        val activityBg = homeActivity?.findViewById<android.widget.ImageView>(R.id.ivBlurBackground)
-        if ((activityBg != null) && (activityBg.drawable != null)) {
-            ivFragmentBackground.setImageDrawable(activityBg.drawable.constantState?.newDrawable() ?: activityBg.drawable)
-            ivFragmentBackground.alpha = 1.0f
-            ivFragmentBackground.visibility = View.VISIBLE
-            homeActivity.applyWallpaperBlur(ivFragmentBackground)
-        } else {
-            lifecycleScope.launch {
-                val ctx = context ?: return@launch
-                val source = WallpaperManager.getActiveWallpaperSource(ctx)
-                ivFragmentBackground.load(source) {
-                    crossfade(enable = false)
-                    allowHardware(enable = false)
-                }
-                ivFragmentBackground.alpha = 1.0f
-                ivFragmentBackground.visibility = View.VISIBLE
-                homeActivity?.applyWallpaperBlur(ivFragmentBackground)
-            }
-        }
-    }
 
     private fun updatePlaybackState(mediaItem: MediaItem?) {
         playingMediaId.value = mediaItem?.mediaId

@@ -10,7 +10,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.Animation
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,7 +47,6 @@ class FavoriteFragment : Fragment() {
         return super.onCreateAnimation(transit, enter, nextAnim)
     }
 
-    private lateinit var ivFragmentBackground: ImageView
     private lateinit var recyclerView: RecyclerView
 
     // 列表滚动联动页头收缩
@@ -82,7 +80,6 @@ class FavoriteFragment : Fragment() {
             val homeActivity = androidx.compose.runtime.remember(context) { context.findHomeActivity() }
 
             androidx.compose.runtime.SideEffect {
-                homeActivity?.wallpaperBackdrop = favoriteBackdrop
                 homeActivity?.homeBackdrop = favoriteBackdrop
             }
 
@@ -93,23 +90,6 @@ class FavoriteFragment : Fragment() {
 
                 // 0. Honey Bead 底色光晕
                 HoneyGlowBackdrop(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
-
-                // 1. 全屏壁纸底层（无壁纸模式下 GONE）
-                androidx.compose.ui.viewinterop.AndroidView(
-                    factory = { ctx ->
-                        ImageView(ctx).apply {
-                            id = R.id.ivFragmentBackground
-                            scaleType = ImageView.ScaleType.CENTER_CROP
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                            )
-                            ivFragmentBackground = this
-                            syncBackground()
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
 
                 // 1.5 Honey Bead 顶部光洗
                 HoneyGlowWash(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
@@ -201,52 +181,9 @@ class FavoriteFragment : Fragment() {
     private val playerListener = object : androidx.media3.common.Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             updatePlaybackState(mediaItem)
-            syncBackground()
         }
         override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo, newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) {
             updatePlaybackState((activity as? HomeActivity)?.mediaController?.currentMediaItem)
-        }
-    }
-
-    internal fun syncBackground() {
-        if (!isAdded || !::ivFragmentBackground.isInitialized) return
-
-        val homeActivity = activity as? HomeActivity
-        if (WallpaperManager.getMode(requireContext()) == "none") {
-            // Honey Bead：露出底层 HoneyGlowBackdrop
-            ivFragmentBackground.visibility = View.GONE
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                ivFragmentBackground.setRenderEffect(null)
-            }
-            return
-        }
-
-        val isTabletLandscape = ((resources.configuration.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK) >= Configuration.SCREENLAYOUT_SIZE_LARGE)
-                && (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-
-        if (isTabletLandscape) {
-            ivFragmentBackground.visibility = View.GONE
-            return
-        }
-
-        val activityBg = homeActivity?.findViewById<ImageView>(R.id.ivBlurBackground)
-        if ((activityBg != null) && (activityBg.drawable != null)) {
-            ivFragmentBackground.setImageDrawable(activityBg.drawable.constantState?.newDrawable() ?: activityBg.drawable)
-            ivFragmentBackground.alpha = 1.0f
-            ivFragmentBackground.visibility = View.VISIBLE
-            homeActivity.applyWallpaperBlur(ivFragmentBackground)
-        } else {
-            lifecycleScope.launch {
-                val ctx = context ?: return@launch
-                val source = WallpaperManager.getActiveWallpaperSource(ctx)
-                ivFragmentBackground.load(source) {
-                    crossfade(enable = false)
-                    allowHardware(enable = false)
-                }
-                ivFragmentBackground.alpha = 1.0f
-                ivFragmentBackground.visibility = View.VISIBLE
-                homeActivity?.applyWallpaperBlur(ivFragmentBackground)
-            }
         }
     }
 
@@ -368,7 +305,6 @@ class FavoriteFragment : Fragment() {
         super.onResume()
         (activity as? HomeActivity)?.mediaController?.addListener(playerListener)
         updatePlaybackState((activity as? HomeActivity)?.mediaController?.currentMediaItem)
-        syncBackground()
     }
 
     override fun onPause() {

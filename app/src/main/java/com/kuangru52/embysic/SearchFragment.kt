@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.Animation
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -102,7 +101,6 @@ class SearchFragment : Fragment() {
         return super.onCreateAnimation(transit, enter, nextAnim)
     }
 
-    private lateinit var ivFragmentBackground: ImageView
     private lateinit var recyclerView: RecyclerView
     private lateinit var progressBar: ProgressBar
     private lateinit var adapter: LibraryAdapter
@@ -142,32 +140,11 @@ class SearchFragment : Fragment() {
                 ) {
                     val searchBackdrop = rememberLayerBackdrop()
                     fragmentBackdrop = searchBackdrop
-                    SideEffect {
-                        homeActivity?.wallpaperBackdrop = searchBackdrop
-                    }
 
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    // 整页内容录进同一个 backdrop 层，搜索胶囊/关键词芯片的液态玻璃从这里取景
+                    Box(modifier = Modifier.fillMaxSize().layerBackdrop(searchBackdrop)) {
                         // 0. Honey Bead 底色光晕
                         HoneyGlowBackdrop(isDark = isDark, modifier = Modifier.fillMaxSize())
-
-                        // 1. 全屏壁纸底层：单独挂载 layerBackdrop(searchBackdrop)，纯抓取背景图！
-                        AndroidView(
-                            factory = { context ->
-                                ImageView(context).apply {
-                                    id = R.id.ivFragmentBackground
-                                    scaleType = ImageView.ScaleType.CENTER_CROP
-                                    layoutParams = FrameLayout.LayoutParams(
-                                        FrameLayout.LayoutParams.MATCH_PARENT,
-                                        FrameLayout.LayoutParams.MATCH_PARENT,
-                                    )
-                                    ivFragmentBackground = this
-                                    syncBackground()
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .layerBackdrop(searchBackdrop),
-                        )
 
                         // 1.5 Honey Bead 顶部光洗
                         HoneyGlowWash(isDark = isDark, modifier = Modifier.fillMaxSize())
@@ -377,7 +354,6 @@ class SearchFragment : Fragment() {
                 .fillMaxWidth()
                 .padding(horizontal = HoneyBead.margin)
                 .height(50.dp)
-                // 液态玻璃搜索框：实时取样底下的壁纸层
                 .liquidGlassSurface(
                     backdrop = backdrop,
                     isDark = isDark,
@@ -964,48 +940,6 @@ private fun setupRecyclerView() {
         }
     }
 
-    internal fun syncBackground() {
-        if (!isAdded || !::ivFragmentBackground.isInitialized) return
-
-        val homeActivity = activity as? HomeActivity
-        if (WallpaperManager.getMode(requireContext()) == "none") {
-            // Honey Bead：露出底层 HoneyGlowBackdrop
-            ivFragmentBackground.visibility = View.GONE
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                ivFragmentBackground.setRenderEffect(null)
-            }
-            return
-        }
-
-        val isTabletLandscape = ((resources.configuration.screenLayout and android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK) >= android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE)
-                && (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
-
-        if (isTabletLandscape) {
-            ivFragmentBackground.visibility = View.GONE
-            return
-        }
-
-        val activityBg = homeActivity?.findViewById<ImageView>(R.id.ivBlurBackground)
-        if ((activityBg != null) && (activityBg.drawable != null)) {
-            ivFragmentBackground.setImageDrawable(activityBg.drawable.constantState?.newDrawable() ?: activityBg.drawable)
-            ivFragmentBackground.alpha = 1.0f
-            ivFragmentBackground.visibility = View.VISIBLE
-            homeActivity.applyWallpaperBlur(ivFragmentBackground)
-        } else {
-            lifecycleScope.launch {
-                val ctx = context ?: return@launch
-                val source = WallpaperManager.getActiveWallpaperSource(ctx)
-                ivFragmentBackground.load(source) {
-                    crossfade(enable = false)
-                    allowHardware(enable = false)
-                }
-                ivFragmentBackground.alpha = 1.0f
-                ivFragmentBackground.visibility = View.VISIBLE
-                homeActivity?.applyWallpaperBlur(ivFragmentBackground)
-            }
-        }
-    }
-
     private fun confirmDelete(item: EmbyItem) {
         confirmRequest.value = ConfirmRequest(
             title = getString(R.string.confirm_delete),
@@ -1135,6 +1069,5 @@ private fun setupRecyclerView() {
 
     override fun onResume() {
         super.onResume()
-        syncBackground()
     }
 }

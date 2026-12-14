@@ -7,16 +7,6 @@
     android:layout_height="match_parent"
     tools:targetApi="q">
 
-    <!-- Layer 1 (底层): 背景图片/壁纸层 -->
-    <ImageView
-        android:id="@+id/ivBlurBackground"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:scaleType="centerCrop"
-        android:alpha="0.6"
-        android:background="#111827"
-        android:contentDescription="@null" />
-
     <!-- Layer 1.5 (内容层): 官方 Jetpack FragmentContainerView 主列表内容区域 -->
     <androidx.fragment.app.FragmentContainerView
         android:id="@+id/fragment_container"

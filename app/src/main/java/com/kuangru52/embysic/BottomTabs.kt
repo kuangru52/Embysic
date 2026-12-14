@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -373,34 +371,30 @@ fun BottomTabsUI(
             }
         }
 
-        // 标签栏：贴底液态玻璃（不悬浮、不缩边，尺寸和位置都不变），列表从它下面穿过去被实时采样
+        // 标签栏：贴底液态玻璃（不悬浮、不缩边，尺寸和位置都不变），参数与上面的迷你播放条完全一致
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .drawBackdrop(
                     backdrop = backdrop ?: emptyBackdrop(),
-                    shape = { RectangleShape },
+                    // lens() 只认 CornerBasedShape，用 0 圆角的 RoundedCornerShape 保持"贴底直角"
+                    shape = { RoundedCornerShape(0.dp) },
                     effects = {
                         vibrancy()
-                        // 重度模糊：底下滚动的歌名只留一层色块，不会跟标签文字打架
-                        blur(40.dp.toPx())
+                        blur(24.dp.toPx())
+                        // 边缘折射 + 色散，玻璃"厚度"就靠它
+                        lens(
+                            refractionHeight = 12.dp.toPx(),
+                            refractionAmount = 48.dp.toPx(),
+                            depthEffect = true,
+                            chromaticAberration = true,
+                        )
                     },
                 )
+                // 只加一层很淡的染色，玻璃本体仍是后面内容的实时取样
                 .background(
-                    // 自上而下加深的染色：上沿保持玻璃的通透，标签所在的下半段压住滚动内容
-                    if (effectiveIsDark) {
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.45f),
-                            0.45f to Color.Black.copy(alpha = 0.74f),
-                            1f to Color.Black.copy(alpha = 0.92f),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = 0.45f),
-                            0.45f to Color.White.copy(alpha = 0.74f),
-                            1f to Color.White.copy(alpha = 0.92f),
-                        )
-                    },
+                    if (effectiveIsDark) Color.Black.copy(alpha = 0.28f)
+                    else Color.White.copy(alpha = 0.34f),
                 ),
         ) {
         // 玻璃从标签行上沿开始，不再向上多铺一段：播放条和底栏之间留出干净的间隙，两者不会连成一块

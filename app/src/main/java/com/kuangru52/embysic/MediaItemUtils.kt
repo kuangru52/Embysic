@@ -221,6 +221,13 @@ object MediaItemUtils {
             .setIsPlayable(true)
             .setExtras(extras)
         artworkUrl?.let { metadataBuilder.setArtworkUri(it.toUri()) }
+        // 总时长必须先写进元数据：控制中心/通知栏在播放器还没 prepare 好时也要知道歌有多长，
+        // 否则进度条只会显示 00:00 / 00:00 且无法拖动。
+        if (durationMs > 0) metadataBuilder.setDurationMs(durationMs)
+        // 通知栏在播放开始时立刻就要有封面，不能等异步网络回填；本地已缓存的封面直接读字节塞进元数据。
+        cachedCoverBytes(context, song.Id)?.let {
+            metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
         val metadata = metadataBuilder.build()
 
         val builder = MediaItem.Builder()
@@ -237,6 +244,19 @@ object MediaItemUtils {
         mimeType?.let { builder.setMimeType(it) }
 
         return builder.build()
+    }
+
+    /** 读取 PlaybackService 早前缓存的封面字节（key: 歌曲 id），没有就返回 null。 */
+    private fun cachedCoverBytes(context: Context, itemId: String): ByteArray? {
+        val path = context.getSharedPreferences("netease_covers", Context.MODE_PRIVATE)
+            .getString(itemId, null) ?: return null
+        val file = File(path)
+        if (!file.exists()) return null
+        return try {
+            file.readBytes()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun saveCoverToFile(context: Context, itemId: String, bitmap: Bitmap): String? {

@@ -81,6 +81,9 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setMediaSourceFactory(DefaultMediaSourceFactory(this, extractorsFactory).setDataSourceFactory(cacheDataSourceFactory))
             .setLoadControl(loadControl)
+            // 控制中心的快退/快进按钮按 10 秒步进，跟播放页的手势步长保持一致。
+            .setSeekBackIncrementMs(10_000L)
+            .setSeekForwardIncrementMs(10_000L)
             .build()
 
         wrappedPlayer = object : ForwardingPlayer(exoPlayer) {
@@ -457,12 +460,42 @@ class PlaybackService : MediaSessionService() {
 
     private class CustomCallback : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val playerCommands = session.player.availableCommands.buildUpon()
+            val player = session.player
+            val playerCommands = player.availableCommands.buildUpon()
                 .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                 .add(Player.COMMAND_SEEK_BACK)
                 .add(Player.COMMAND_SEEK_FORWARD)
                 .build()
-            return MediaSession.ConnectionResult.accept(SessionCommands.EMPTY, playerCommands)
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS)
+                .setAvailablePlayerCommands(playerCommands)
+                .setMediaButtonPreferences(mediaButtons(player))
+                .build()
+        }
+
+        /** 控制中心/锁屏最多排五个键：上一首 · 快退 10 秒 · 播放暂停 · 快进 10 秒 · 下一首。 */
+        private fun mediaButtons(player: Player): List<CommandButton> {
+            fun button(command: Int, iconRes: Int, name: String): CommandButton =
+                CommandButton.Builder()
+                    .setPlayerCommand(command)
+                    .setIconResId(iconRes)
+                    .setDisplayName(name)
+                    .build()
+
+            val buttons = mutableListOf<CommandButton>()
+            if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)) {
+                buttons += button(Player.COMMAND_SEEK_TO_PREVIOUS, R.drawable.ic_skip_previous_vector, "上一首")
+            }
+            if (player.isCommandAvailable(Player.COMMAND_SEEK_BACK)) {
+                buttons += button(Player.COMMAND_SEEK_BACK, R.drawable.ic_replay_10, "快退 10 秒")
+            }
+            if (player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)) {
+                buttons += button(Player.COMMAND_SEEK_FORWARD, R.drawable.ic_forward_10, "快进 10 秒")
+            }
+            if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)) {
+                buttons += button(Player.COMMAND_SEEK_TO_NEXT, R.drawable.ic_skip_next_vector, "下一首")
+            }
+            return buttons
         }
 
         override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> {

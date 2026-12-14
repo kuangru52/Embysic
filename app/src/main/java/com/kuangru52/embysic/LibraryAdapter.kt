@@ -29,6 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -159,7 +162,10 @@ class LibraryAdapter(
         val isSelected = selectedIds.contains(item.Id)
         val showDelete = expandedDeletePosition == currentPos
 
-        val serverImageUrl = item.primaryImageUrl(serverUrl, accessToken, 300) ?: ""
+        // 曲目没有真实封面标签时，primaryImageUrl 会退到父文件夹拼一个 404 地址，这里直接不给它发请求
+        val serverImageUrl = if (item.Type != "Audio" || item.hasPrimaryImage()) {
+            item.primaryImageUrl(serverUrl, accessToken, 300) ?: ""
+        } else ""
 
         (holder.itemView as ComposeView).setContent {
             LibraryItemRow(
@@ -360,7 +366,22 @@ fun LibraryItemRow(
                 )
 
                 else -> {
-                    val localCover = remember(item.Id) { java.io.File(context.cacheDir, "covers/${item.Id}.jpg") }
+                    // 在线补封面成功后 version 会 +1，这里重新取一次文件，行内立刻换成真封面
+                    val coverVersion by CoverResolver.version.collectAsState()
+                    val localCover = remember(item.Id, coverVersion) { CoverResolver.coverFile(context, item.Id) }
+                    val canFetchOnline = !isParentFolder && (!isFolderLike || item.Type == "MusicAlbum")
+                    val missingOnServer = !item.hasPrimaryImage()
+                    LaunchedEffect(item.Id, imageUrl, coverVersion) {
+                        if (canFetchOnline && missingOnServer && !localCover.exists()) {
+                            CoverResolver.ensure(
+                                context = context,
+                                itemId = item.Id,
+                                title = item.Name,
+                                artist = item.AlbumArtist ?: item.Artists?.firstOrNull(),
+                                album = if (item.Type == "MusicAlbum") null else item.Album,
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(44.dp)
@@ -382,7 +403,7 @@ fun LibraryItemRow(
                         }
 
                         if (imageUrl.isNotEmpty() || localCover.exists()) {
-                            val imageModel = remember(item.Id, imageUrl) {
+                            val imageModel = remember(item.Id, imageUrl, coverVersion) {
                                 coil.request.ImageRequest.Builder(context)
                                     .data(if (localCover.exists()) localCover else imageUrl)
                                     .crossfade(enable = true)

@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -113,11 +114,11 @@ fun BottomTabs(
 
     // Emby 没有封面时 PlaybackService 会把网易云封面存到 cache/covers/{id}.jpg，这里也用它兜底
     val hostContext = LocalContext.current
-    val localCover = remember(mediaId) {
+    val localCover = remember(mediaId, CoverResolver.version.collectAsState().value) {
         if (mediaId.isBlank()) {
             null
         } else {
-            java.io.File(hostContext.cacheDir, "covers/$mediaId.jpg").takeIf { it.exists() }
+            CoverResolver.coverFile(hostContext, mediaId).takeIf { it.exists() }
         }
     }
 

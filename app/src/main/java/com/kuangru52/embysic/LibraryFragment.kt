@@ -33,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import coil.load
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @UnstableApi
 class LibraryFragment : Fragment() {
@@ -610,6 +612,41 @@ class LibraryFragment : Fragment() {
                     }
                     candidates
                 } else emptyList()
+
+                // 这一层曲目在 Emby 上一张图都没有时（内嵌图缺失的专辑、只存单曲的文件夹），去网易云补一张：
+                // 单专辑按「专辑名 + 艺人」找，杂文件夹直接拿第一首歌找，取它所属专辑的封面当这层缩略图。
+                // 补到的文件同时挂在本文件夹 id 上，下次回到曲库这行也有图。
+                val distinctAlbums = music.mapNotNull { it.Album?.takeIf { name -> name.isNotBlank() } }.distinct()
+                if (isAlbumLevel && music.none { it.hasPrimaryImage() }) {
+                    val albumFolderId = parentId ?: cacheKey
+                    // 多张专辑混在一起时，文件夹名不是专辑名，别拿去搜
+                    val albumNameForCover = if (distinctAlbums.size <= 1) (headerTitle.value ?: title) else null
+                    val albumArtistForCover = music.firstOrNull()?.let {
+                        it.AlbumArtist ?: it.Artists?.firstOrNull()
+                    }
+                    val firstTrackTitle = music.firstOrNull()?.Name
+                    val ctxForCover = context?.applicationContext
+                    if (ctxForCover != null) {
+                        launch(Dispatchers.IO) {
+                            val ok = CoverResolver.ensureForAlbum(
+                                context = ctxForCover,
+                                albumId = albumFolderId,
+                                albumName = albumNameForCover,
+                                artist = albumArtistForCover,
+                                firstTrackTitle = firstTrackTitle,
+                            )
+                            if (ok) {
+                                val path = CoverResolver.coverFile(ctxForCover, albumFolderId).toURI().toString()
+                                withContext(Dispatchers.Main) {
+                                    if (currentParentId == albumFolderId && !albumCoverUrls.value.contains(path)) {
+                                        // 放最前面：Emby 那几个候选基本都要 404 一轮才轮到它
+                                        albumCoverUrls.value = listOf(path) + albumCoverUrls.value
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 var showBackFolder = false
                 if (parentId != null && !isAlbumLevel) {

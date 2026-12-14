@@ -451,9 +451,17 @@ fun PlayerComposeScreen(
             glowHeightFraction = 0.5f,
         )
 
-        val coverFile = remember(itemId) { File(context.cacheDir, "covers/$itemId.jpg") }
+        val coverVersion by CoverResolver.version.collectAsState()
+        val coverFile = remember(itemId, coverVersion) { File(context.cacheDir, "covers/$itemId.jpg") }
         // 单曲自己的 /Items/{id}/Images/Primary 在 Emby 上会 500，用建 MediaItem 时算好的封面地址
         val extraImageUrl = metadata?.extras?.getString("image_url")?.takeIf { it.isNotBlank() }
+
+        // Emby 这层没图、本地也没缓存：不等用户点歌词，进播放页就自己去网易云补
+        LaunchedEffect(itemId, coverVersion, artworkUri, extraImageUrl) {
+            if (itemId.isNotEmpty() && !coverFile.exists() && artworkUri == null && extraImageUrl.isNullOrBlank()) {
+                CoverResolver.ensure(context, itemId, title, artist, album)
+            }
+        }
 
         val coverModel: Any? = when {
             artworkUri != null -> artworkUri

@@ -45,3 +45,14 @@ fun EmbyItem.primaryImageUrl(serverUrl: String, accessToken: String, maxWidth: I
     return "${serverUrl.trimEnd('/')}/emby/Items/$imageId/Images/Primary" +
         "?MaxWidth=$maxWidth&api_key=$accessToken$tagQuery"
 }
+
+/**
+ * 条目在 Emby 上是否真的挂了图。
+ *
+ * 不能拿 [primaryImageUrl] 判空：它对没有图的曲目也会退到 `ParentId` 拼一个地址出来，
+ * 拼出来的那个 URL 十有八九是 404，会让「要不要去网上补封面」永远判成「有图」。
+ */
+fun EmbyItem.hasPrimaryImage(): Boolean =
+    ImageTags?.get("Primary") != null ||
+        !PrimaryImageItemId.isNullOrEmpty() ||
+        !AlbumPrimaryImageTag.isNullOrEmpty()

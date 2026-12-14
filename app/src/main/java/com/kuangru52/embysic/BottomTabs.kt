@@ -372,8 +372,9 @@ fun BottomTabsUI(
         }
 
         // 标签栏：贴底液态玻璃（不悬浮、不缩边，尺寸和位置都不变）。
-        // 底栏又宽又薄，是"窄长条"，模糊必须比播放条更重，否则下方文字会以可读的淡影透出来；
-        // 折射也改用很浅的一档：整条宽度下用播放条那组折射会被拉成一条不均匀的带子。
+        // 注意 blur 必须写在 vibrancy 之前：库里的 blur() 若发现已有 renderEffect，会给玻璃层加一圈 padding，
+        // 在这条满宽的贴底长条上这圈 padding 会让下半截采样错位、把列表文字原样漏出来。
+        // 折射用比播放条更浅的一档，整条宽度下才不会被拉成一条不均匀的带子。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -382,8 +383,8 @@ fun BottomTabsUI(
                     // lens() 只认 CornerBasedShape，用 0 圆角的 RoundedCornerShape 保持"贴底直角"
                     shape = { RoundedCornerShape(0.dp) },
                     effects = {
-                        vibrancy()
                         blur(24.dp.toPx())
+                        vibrancy()
                         lens(
                             refractionHeight = 6.dp.toPx(),
                             refractionAmount = 16.dp.toPx(),
@@ -392,10 +393,10 @@ fun BottomTabsUI(
                         )
                     },
                 )
-                // 染色压在模糊之上，把残留的淡影压实
+                // 染色压在模糊之上，压掉残留的形状
                 .background(
-                    if (effectiveIsDark) Color.Black.copy(alpha = 0.55f)
-                    else Color.White.copy(alpha = 0.62f),
+                    if (effectiveIsDark) Color.Black.copy(alpha = 0.40f)
+                    else Color.White.copy(alpha = 0.45f),
                 ),
         ) {
         // 玻璃从标签行上沿开始，不再向上多铺一段：播放条和底栏之间留出干净的间隙，两者不会连成一块

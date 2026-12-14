@@ -384,10 +384,10 @@ fun BottomTabsUI(
                         blur(24.dp.toPx())
                     },
                 )
-                // 只加一层很淡的染色，玻璃本体仍是后面内容的实时取样
+                // 底栏比播放条压得更实一点：薄薄一条的磨砂里，滚动内容容易透成"淡淡的字"
                 .background(
-                    if (effectiveIsDark) Color.Black.copy(alpha = 0.28f)
-                    else Color.White.copy(alpha = 0.34f),
+                    if (effectiveIsDark) Color.Black.copy(alpha = 0.42f)
+                    else Color.White.copy(alpha = 0.50f),
                 ),
         ) {
         // 玻璃从标签行上沿开始，不再向上多铺一段：播放条和底栏之间留出干净的间隙，两者不会连成一块

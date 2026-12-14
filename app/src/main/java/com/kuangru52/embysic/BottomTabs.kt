@@ -237,7 +237,7 @@ fun BottomTabsUI(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 0.dp)
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp)
                 // 播放页展开时淡出、收起时淡入；同时把真实位置交给容器变换做落点
                 .graphicsLayer { alpha = miniBarAlpha }
                 .onGloballyPositioned { coords -> onMiniBarBounds(coords.boundsInWindow()) }
@@ -403,10 +403,7 @@ fun BottomTabsUI(
                     },
                 ),
         ) {
-        // 播放条到分隔线之间的留白也算玻璃的一部分，否则中间会漏出一条生硬的内容
-        Spacer(Modifier.height(16.dp))
-        HoneyHairline(isDark = effectiveIsDark)
-
+        // 玻璃从标签行上沿开始，不再向上多铺一段：播放条和底栏之间留出干净的间隙，两者不会连成一块
         Row(
             modifier = Modifier
                 .fillMaxWidth()

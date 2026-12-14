@@ -24,8 +24,10 @@ object WallpaperManager {
     private const val ONE_HOUR_MS = 3600_000L
 
     fun getMode(context: Context): String {
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_MODE, "bing") ?: "bing"
+        // 4.01 起壁纸功能已整体下线：Honey Bead 只用 HoneyGlowBackdrop 做整页底色。
+        // 这里强制返回 "none"，忽略旧版本留在 SharedPreferences 里的 "bing"/"local"，
+        // 否则全新安装（prefs 里没有这个 key）会走默认值去拉必应每日壁纸，背景就不干净了。
+        return "none"
     }
 
     fun setMode(context: Context, mode: String) {

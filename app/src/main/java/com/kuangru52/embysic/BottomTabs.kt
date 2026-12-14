@@ -3,9 +3,15 @@ package com.kuangru52.embysic
 import android.content.res.Configuration
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -400,22 +410,64 @@ fun BottomTabsUI(
                 ),
         ) {
         // 玻璃从标签行上沿开始，不再向上多铺一段：播放条和底栏之间留出干净的间隙，两者不会连成一块
+        // 标签行：选中状态靠一枚会滑动的蜜色胶囊表达，切换时用弹簧缓动平移过去；
+        // 按下不再走系统矩形水波纹（在玻璃条上会糊出一整块灰方块），改成图标轻微回缩。
+        val tabs = listOf("Recent", "Library", "Favorite")
+        val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+        val slideIndex by animateFloatAsState(
+            targetValue = selectedIndex.toFloat(),
+            animationSpec = spring(
+                dampingRatio = 0.72f,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "tabSlide",
+        )
+        val pillColor = p.honeyDeep.copy(alpha = if (effectiveIsDark) 0.26f else 0.16f)
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp),
+                .height(58.dp)
+                .drawBehind {
+                    val cellWidth = size.width / tabs.size
+                    val pillWidth = 40.dp.toPx()
+                    val pillHeight = 29.dp.toPx()
+                    val centerX = cellWidth * (slideIndex + 0.5f)
+                    drawRoundRect(
+                        color = pillColor,
+                        topLeft = Offset(centerX - pillWidth / 2f, 7.dp.toPx()),
+                        size = Size(pillWidth, pillHeight),
+                        cornerRadius = CornerRadius(pillHeight / 2f),
+                    )
+                },
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val tabs = listOf("Recent", "Library", "Favorite")
             tabs.forEach { tab ->
                 val isSelected = selectedTab == tab
+                val interaction = remember { MutableInteractionSource() }
+                val isPressed by interaction.collectIsPressedAsState()
+                val iconScale by animateFloatAsState(
+                    targetValue = when {
+                        isPressed -> 0.84f
+                        isSelected -> 1.06f
+                        else -> 1f
+                    },
+                    animationSpec = spring(
+                        dampingRatio = 0.55f,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                    label = "tabIconScale",
+                )
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clickable {
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                        ) {
                             when (tab) {
                                 "Library" -> {
                                     val currentTime = System.currentTimeMillis()
@@ -444,22 +496,44 @@ fun BottomTabsUI(
                             "Favorite" -> R.drawable.ic_heart
                             else -> R.drawable.ic_person
                         }
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isSelected) p.ink else p.tertiary,
+                            animationSpec = androidx.compose.animation.core.tween(220),
+                            label = "tabTint",
+                        )
                         Box(contentAlignment = Alignment.TopEnd) {
                             Icon(
                                 painterResource(iconRes),
                                 contentDescription = null,
-                                tint = if (isSelected) p.ink else p.tertiary,
-                                modifier = Modifier.size(21.dp),
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    },
                             )
-                            if (isSelected) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 14.dp, end = 0.dp)
-                                        .size(5.dp)
-                                        .clip(CircleShape)
-                                        .background(p.honeyDeep),
-                                )
-                            }
+                            // 小蜜点跟着淡入淡出，避免切换时硬生生地跳一格
+                            val dotScale by animateFloatAsState(
+                                targetValue = if (isSelected) 1f else 0f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.7f,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                                label = "tabDot",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 14.dp, end = 0.dp)
+                                    .size(5.dp)
+                                    .graphicsLayer {
+                                        scaleX = dotScale
+                                        scaleY = dotScale
+                                        alpha = dotScale
+                                    }
+                                    .clip(CircleShape)
+                                    .background(p.honeyDeep),
+                            )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         val textRes = when (tab) {
@@ -471,7 +545,7 @@ fun BottomTabsUI(
                         Text(
                             text = stringResource(textRes),
                             style = HoneyBead.tabStyle,
-                            color = if (isSelected) p.ink else p.tertiary,
+                            color = iconTint,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         )
                     }

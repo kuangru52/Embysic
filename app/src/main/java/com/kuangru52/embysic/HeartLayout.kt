@@ -104,37 +104,58 @@ class HeartLayout @JvmOverloads constructor(
 
     private class Shard(
         val path: Path,
-        val angle: Float,
-        val distance: Float,
-        val rotation: Float,
-        val delay: Float,
-        val scaleEnd: Float,
+        var x: Float,
+        var y: Float,
+        var vx: Float,
+        var vy: Float,
+        var rotation: Float,
+        var spin: Float,
+        var bounces: Int = 0,
+        var restAt: Float = -1f,
+        var touched: Boolean = false,
     )
 
+    /** 碎片落地时溅起的一点尘影，让“掉地上”有落点 */
+    private class Puff(val x: Float, val y: Float, val bornAt: Float)
+
+    /**
+     * 心碎掉地上：先沿裂缝碎成心形薄片并被弹开一点，随后受重力加速下坠，
+     * 落到下方的“地面”上弹一两次，摊平停住后再淡出。
+     */
     private inner class ShatterView(ctx: Context, private val heart: Bitmap) : View(ctx) {
         private val shards = ArrayList<Shard>()
+        private val puffs = ArrayList<Puff>()
         private val heartSize = heart.width.toFloat()
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.4f * resources.displayMetrics.density
+        private val puffPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
             color = accentColor()
         }
+        private val density = resources.displayMetrics.density
+        private val gravity = 2600f // px/s²，慢慢坠下去才有“掉”的感觉
+        private val totalMs = 1600f
+        private val crackMs = 90f
         private var centerX = 0f
         private var centerY = 0f
-        private var progress = 0f
+        private var floorY = 0f
+        private var elapsed = 0f
         private var animator: ValueAnimator? = null
 
         fun burst(x: Float, y: Float) {
             centerX = x
             centerY = y
+            val areaHeight = if (height > 0) height.toFloat() else resources.displayMetrics.heightPixels.toFloat()
+            floorY = areaHeight - 130f * density
             buildShards()
 
             animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 840
+                duration = totalMs.toLong()
                 interpolator = LinearInterpolator()
-                addUpdateListener {
-                    progress = it.animatedValue as Float
+                addUpdateListener { anim ->
+                    val target = (anim.animatedValue as Float) * totalMs
+                    val stepMs = target - elapsed
+                    elapsed = target
+                    if (elapsed > crackMs) step(stepMs / 1000f)
                     invalidate()
                 }
                 addListener(
@@ -149,65 +170,104 @@ class HeartLayout @JvmOverloads constructor(
         }
 
         private fun buildShards() {
-            val count = 7
+            val count = 8
             val radius = heartSize / 2f
             val rect = RectF(-radius, -radius, radius, radius)
             val base = random.nextFloat() * 360f
             val step = 360f / count
             for (i in 0 until count) {
-                val start = base + i * step + (random.nextFloat() - 0.5f) * 12f
-                val end = base + (i + 1) * step + (random.nextFloat() - 0.5f) * 12f
-                // 每片都是从中心散开的扇形，落在心上就是被撕开的几瓣
+                val start = base + i * step + (random.nextFloat() - 0.5f) * 14f
+                val end = base + (i + 1) * step + (random.nextFloat() - 0.5f) * 14f
+                // 每片都是绕中心切开的扇形，落在心上就是被撕开的几瓣
                 val path = Path().apply {
                     moveTo(0f, 0f)
                     arcTo(rect, start, end - start, false)
                     close()
                 }
+                val dir = random.nextFloat() * 2f - 1.45f // 偏向左侧散开，收藏按钮贴着屏幕右边
                 shards += Shard(
                     path = path,
-                    angle = (start + end) / 2f,
-                    distance = (34 + random.nextInt(34)).dpToPx().toFloat(),
-                    rotation = (random.nextFloat() - 0.5f) * 80f,
-                    delay = random.nextFloat() * 0.10f,
-                    scaleEnd = 0.45f + random.nextFloat() * 0.2f,
+                    x = centerX,
+                    y = centerY,
+                    vx = dir * 150f,
+                    vy = -(50f + random.nextFloat() * 150f),
+                    rotation = random.nextFloat() * 40f - 20f,
+                    spin = (random.nextFloat() - 0.5f) * 260f,
                 )
+            }
+        }
+
+        private fun step(rawDt: Float) {
+            val dt = rawDt.coerceIn(0f, 0.034f)
+            if (dt <= 0f) return
+            for (shard in shards) {
+                if (shard.restAt >= 0f) continue
+                shard.vy += gravity * dt
+                shard.x += shard.vx * dt
+                shard.y += shard.vy * dt
+                shard.rotation += shard.spin * dt
+
+                // 碎片别飞出屏幕，撞到左右边缘就弹回来一点
+                val minX = 10f * density
+                val maxX = (if (width > 0) width.toFloat() else resources.displayMetrics.widthPixels.toFloat()) - 10f * density
+                if (shard.x < minX) {
+                    shard.x = minX
+                    shard.vx = -shard.vx * 0.4f
+                } else if (shard.x > maxX) {
+                    shard.x = maxX
+                    shard.vx = -shard.vx * 0.4f
+                }
+
+                if (shard.y >= floorY) {
+                    shard.y = floorY
+                    if (!shard.touched) {
+                        shard.touched = true
+                        puffs += Puff(shard.x, floorY, elapsed)
+                    }
+                    if (shard.bounces < 2 && shard.vy > 320f) {
+                        shard.vy = -shard.vy * 0.34f
+                        shard.vx *= 0.62f
+                        shard.spin *= 0.5f
+                        shard.bounces++
+                    } else {
+                        shard.vy = 0f
+                        shard.vx = 0f
+                        shard.spin = 0f
+                        shard.restAt = elapsed
+                    }
+                }
             }
         }
 
         override fun onDraw(canvas: Canvas) {
             if (shards.isEmpty()) return
-            val t = progress
-            val burstStart = 0.10f
-            val jitter = if (t < burstStart) (1f - t / burstStart) * 2f.dp else 0f
+            // 碎裂那一下整颗心轻微颤动
+            val jitter = if (elapsed < crackMs) (1f - elapsed / crackMs) * 1.6f * density else 0f
 
             for (shard in shards) {
-                val span = (1f - burstStart - shard.delay).coerceAtLeast(0.01f)
-                val p = ((t - burstStart - shard.delay) / span).coerceIn(0f, 1f)
-                val alpha = (1f - p * p).coerceIn(0f, 1f)
+                val alpha = if (shard.restAt >= 0f) {
+                    (1f - (elapsed - shard.restAt) / 320f).coerceIn(0f, 1f)
+                } else {
+                    1f
+                }
                 if (alpha <= 0f) continue
 
-                val ease = p * p
-                val rad = Math.toRadians(shard.angle.toDouble())
-                val dx = cos(rad).toFloat() * shard.distance * ease + jitter * (random.nextFloat() - 0.5f)
-                val dy = sin(rad).toFloat() * shard.distance * ease - 16f * resources.displayMetrics.density * ease
-                val scale = 1f - (1f - shard.scaleEnd) * p
-
                 canvas.save()
-                canvas.translate(centerX + dx, centerY + dy)
-                canvas.rotate(shard.rotation * ease)
-                canvas.scale(scale, scale)
+                canvas.translate(shard.x + jitter * (random.nextFloat() - 0.5f), shard.y)
+                canvas.rotate(shard.rotation)
                 canvas.clipPath(shard.path)
                 paint.alpha = (alpha * 255).toInt()
                 canvas.drawBitmap(heart, -heartSize / 2f, -heartSize / 2f, paint)
                 canvas.restore()
             }
 
-            // 很淡的一圈光晕，补足“心碎”那一下的空落感
-            val ringP = (t / 0.5f).coerceIn(0f, 1f)
-            if (ringP < 1f) {
-                ringPaint.alpha = ((1f - ringP) * 70).toInt()
-                val ringRadius = heartSize / 2f * (1f + ringP * 1.6f)
-                canvas.drawCircle(centerX, centerY, ringRadius, ringPaint)
+            // 落点处的尘影：很快扩散、很快消失
+            for (puff in puffs) {
+                val age = elapsed - puff.bornAt
+                if (age < 0f || age > 260f) continue
+                val p = age / 260f
+                puffPaint.alpha = ((1f - p) * 60).toInt()
+                canvas.drawCircle(puff.x, puff.y, (2f + 9f * p) * density, puffPaint)
             }
         }
     }

@@ -382,13 +382,6 @@ fun BottomTabsUI(
                     effects = {
                         vibrancy()
                         blur(24.dp.toPx())
-                        // 边缘折射 + 色散，玻璃"厚度"就靠它
-                        lens(
-                            refractionHeight = 12.dp.toPx(),
-                            refractionAmount = 48.dp.toPx(),
-                            depthEffect = true,
-                            chromaticAberration = true,
-                        )
                     },
                 )
                 // 只加一层很淡的染色，玻璃本体仍是后面内容的实时取样

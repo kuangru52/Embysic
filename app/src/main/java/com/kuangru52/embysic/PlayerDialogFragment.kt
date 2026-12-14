@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
@@ -616,22 +617,29 @@ fun PlayerComposeScreen(
                         fontSize = 14.sp
                     )
                 } else if (isVolumeHintVisible) {
+                    val fraction = if (volumeMax > 0) volumeProgress.toFloat() / volumeMax.toFloat() else 0f
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            painter = painterResource(id = R.drawable.ic_music_note),
+                            painter = painterResource(id = R.drawable.ic_volume),
                             contentDescription = null,
-                            tint = p.ink,
-                            modifier = Modifier.size(16.dp)
+                            tint = p.ink.copy(alpha = 0.55f),
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         LinearProgressIndicator(
-                            progress = { if (volumeMax > 0) volumeProgress.toFloat() / volumeMax.toFloat() else 0f },
+                            progress = { fraction },
                             modifier = Modifier
-                                .width(180.dp)
+                                .width(150.dp)
                                 .height(3.dp)
                                 .clip(RoundedCornerShape(2.dp)),
                             color = p.honeyDeep,
                             trackColor = p.ink.copy(alpha = 0.12f)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "${(fraction * 100).toInt()}%",
+                            color = p.secondary,
+                            fontSize = 12.sp
                         )
                     }
                 }
@@ -1065,7 +1073,14 @@ fun PlayerComposeScreen(
             ) {
                 AndroidView(
                     factory = { ctx ->
-                        VolumeDotView(ctx).also { volumeDotViewRef = it }
+                        VolumeDotView(ctx).also { v ->
+                            v.setStyle(accent = p.honeyDeep.toArgb(), base = p.ink.toArgb())
+                            volumeDotViewRef = v
+                        }
+                    },
+                    update = { v ->
+                        v.setStyle(accent = p.honeyDeep.toArgb(), base = p.ink.toArgb())
+                        v.setVolume(if (volumeMax > 0) volumeProgress.toFloat() / volumeMax.toFloat() else 0f)
                     },
                     modifier = Modifier
                         .fillMaxSize()

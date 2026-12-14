@@ -5,35 +5,63 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
-import android.view.animation.OvershootInterpolator
+import android.view.animation.DecelerateInterpolator
 import androidx.core.graphics.toColorInt
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/**
+ * 音量手势的视觉反馈：一排点阵随手指亮起，同时按「已达成音量」把左侧点阵点亮成
+ * 蜜色进度。越靠近手指的点越大越亮，并带一圈柔和的蜂蜜光晕，松手后整片淡出。
+ *
+ * 设计取向：不再是铺满整屏的白色小点，而是三行、有进度含义、带蜜色光晕的点阵带，
+ * 亮底与暗底各自取色，避免在浅色页面上「看不见 / 脏」。
+ */
 class VolumeDotView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0,
 ) : View(context, attrs, defStyleAttr) {
 
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.FILL
-    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    private var accentColor = "#E9A83C".toColorInt()
+    private var baseColor = "#2B2926".toColorInt()
+    private var volumeFraction = 0f
 
     private var touchX = -1f
     private var isPressed = false
     private var screenWidth = 0f
-    
+
     private var bloomProgress = 0f
     private var bloomAnimator: ValueAnimator? = null
+    private var glowRadius = 0f
 
-    private val dotRadiusDp = 1.6f
+    private val dotRadiusDp = 1.5f
     private val spacingDp = 11f
-    private val shadowColor = "#40000000".toColorInt()
+    private val rowCount = 1 // ±1 行，共 3 行
+
+    /** 主题色：accent 用于音量进度与手指光晕，base 用于未点亮的底点。 */
+    fun setStyle(accent: Int, base: Int) {
+        if (accent == accentColor && base == baseColor) return
+        accentColor = accent
+        baseColor = base
+        invalidate()
+    }
+
+    /** 0f..1f，已达成音量在点阵上的位置。 */
+    fun setVolume(fraction: Float) {
+        val next = fraction.coerceIn(0f, 1f)
+        if (abs(next - volumeFraction) < 0.001f) return
+        volumeFraction = next
+        invalidate()
+    }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -42,13 +70,11 @@ class VolumeDotView @JvmOverloads constructor(
 
     fun setTouchPosition(x: Float, y: Float = 0f, pressed: Boolean) {
         if (y == -999f) return
-        if (pressed && !isPressed) {
-            startBloomAnimation()
-        }
-        
+        if (pressed && !isPressed) startBloomAnimation()
+
         touchX = x
         isPressed = pressed
-        
+
         if (!pressed) {
             bloomAnimator?.cancel()
             bloomProgress = 0f
@@ -59,8 +85,8 @@ class VolumeDotView @JvmOverloads constructor(
     private fun startBloomAnimation() {
         bloomAnimator?.cancel()
         bloomAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 450
-            interpolator = OvershootInterpolator(1.1f)
+            duration = 420
+            interpolator = DecelerateInterpolator(1.4f)
             addUpdateListener {
                 bloomProgress = it.animatedValue as Float
                 invalidate()
@@ -71,86 +97,108 @@ class VolumeDotView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if ((screenWidth <= 0f) || (!isPressed && (bloomProgress <= 0f))) return
+        if (screenWidth <= 0f) return
+        if (!isPressed && bloomProgress <= 0f) return
 
         val density = resources.displayMetrics.density
         val r = dotRadiusDp * density
         val s = spacingDp * density
         val time = System.currentTimeMillis()
 
-        val gridCenterX = screenWidth / 2f
+        val centerY = height / 2f
         val colCount = (screenWidth / s).toInt()
         val halfCol = colCount / 2
+        val fadeOut = if (isPressed) 1f else (1f - bloomProgress).coerceIn(0f, 1f)
 
-        for (row in -2..2) {
+        // 手指处的软光晕：比点阵更早铺开，负责「有没有折射感」的观感
+        if (isPressed && touchX > 0f) {
+            glowRadius = s * 5.5f
+            glowPaint.shader = RadialGradient(
+                touchX, centerY, glowRadius,
+                intArrayOf(
+                    (accentColor and 0x00FFFFFF) or (0x2E shl 24),
+                    (accentColor and 0x00FFFFFF) or (0x10 shl 24),
+                    (accentColor and 0x00FFFFFF),
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawCircle(touchX, centerY, glowRadius, glowPaint)
+        }
+
+        val volumeCursorX = s + (screenWidth - 2 * s) * volumeFraction
+
+        for (row in -rowCount..rowCount) {
             for (col in -halfCol..halfCol) {
                 val absRow = abs(row)
-                val absCol = abs(col)
-                
-                if (absRow == 2 && absCol > halfCol - 2) continue
-                if (absRow == 1 && absCol > halfCol - 1) continue
-                
-                val baseDotX = gridCenterX + col * s
-                val baseDotY = height / 2f + row * s
-                
-                var alphaFactor = 0.15f
-                var focusScale = 1.0f
-                var currentDotProgress = 1.0f
-                var magneticOffsetX = 0f
-                var magneticOffsetY = 0f
+                // 三行长度递减，收成一条柔和的梭形，而不是生硬的矩形块
+                if (absRow == 1 && abs(col) > halfCol - 2) continue
+
+                val baseDotX = screenWidth / 2f + col * s
+                // 中间行略高、两侧行略低，整条带子呈柔和的弧形，避免直条的生硬感
+                val arc = -(1f - abs(col).toFloat() / (halfCol.coerceAtLeast(1))) * 1.6f * density
+                val baseDotY = centerY + row * s + arc
+
+                // 左右两端淡出，不让点阵在屏幕边缘被切断
+                val edge = (col + halfCol).toFloat() / (halfCol * 2f).coerceAtLeast(1f)
+                val edgeFade = minOf(1f, edge / 0.10f, (1f - edge) / 0.10f).coerceIn(0f, 1f)
+
+                var influence = 0f
+                var magneticX = 0f
+                var magneticY = 0f
 
                 if (isPressed) {
                     val dx = baseDotX - touchX
-                    val dy = baseDotY - (height / 2f) // 简化 Y 轴响应
-                    val distToFinger = sqrt((dx * dx + dy * dy).toDouble()).toFloat()
-                    val distInUnits = distToFinger / s
-                    
-                    // 1. 磁吸效果：点向手指微调
-                    if (distToFinger < s * 6) {
-                        val force = (1f - (distToFinger / (s * 6))).coerceIn(0f, 1f)
-                        magneticOffsetX = -dx * 0.15f * force
-                        magneticOffsetY = -dy * 0.15f * force
+                    val dy = baseDotY - centerY
+                    val dist = sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+                    val reach = s * 6f
+                    if (dist < reach) {
+                        influence = (1f - dist / reach).let { it * it }
+                        magneticX = -dx * 0.12f * influence
+                        magneticY = -dy * 0.12f * influence
                     }
-
-                    // 2. 动态波浪 & 高亮
-                    alphaFactor = 0.72.pow(distInUnits.toDouble()).toFloat().coerceIn(0.12f, 1.0f)
-                    
-                    // 增加呼吸感的高亮波纹
-                    val wave = sin(time / 200.0 - distInUnits * 0.8).toFloat() * 0.1f
-                    focusScale = (1.3f - (distInUnits / 6f) + wave).coerceIn(1.0f, 1.5f)
-                    
-                    val gridDistCenter = sqrt((row * row + col * col).toDouble()).toFloat()
-                    val dotDelay = gridDistCenter * 0.08f
-                    currentDotProgress = (bloomProgress - dotDelay).coerceIn(0f, 1f)
                 }
 
-                if (currentDotProgress <= 0f) continue
+                // 点阵的「已点亮」段：按音量进度着色
+                val inVolume = baseDotX <= volumeCursorX
+                val baseAlpha = if (inVolume) 0.78f else 0.12f
+                val color = if (inVolume) accentColor else baseColor
 
-                // 3. 基础漂浮动效 (更加丝滑的低频随机感)
-                val angle = (time / 1500.0) + (col * 0.5) + (row * 0.8)
-                val floatX = sin(angle).toFloat() * 0.8f * density
-                val floatY = cos(angle * 0.8).toFloat() * 0.8f * density
-                
-                dotPaint.alpha = (255 * (alphaFactor + (if(isPressed) 0.05f else 0f)) * currentDotProgress).toInt().coerceIn(0, 255)
-                val dynamicRadius = r * focusScale * (0.85f + 0.35f * currentDotProgress)
-                
-                if (isPressed) {
-                    dotPaint.setShadowLayer(dynamicRadius * 1.5f, 0f, 0f, shadowColor)
-                } else {
-                    dotPaint.clearShadowLayer()
+                var alphaFactor = baseAlpha + 0.22f * influence
+                val wave = sin(time / 260.0 - (baseDotX / screenWidth) * 3.0).toFloat() * 0.05f
+                var scale = 1f + 0.9f * influence + if (isPressed && inVolume) 0.05f else 0f
+                if (isPressed) scale += wave * 0.6f
+
+                var appear = 1f
+                if (!isPressed) {
+                    val gridDist = sqrt((row * row + col * col * 0.35f).toDouble()).toFloat()
+                    appear = (bloomProgress * 1.6f - gridDist * 0.12f).coerceIn(0f, 1f)
+                    if (appear <= 0f) continue
                 }
-                
+
+                dotPaint.color = color
+                dotPaint.alpha = (255 * alphaFactor * appear * fadeOut * edgeFade).toInt().coerceIn(0, 255)
+                val radius = r * scale * (0.9f + 0.35f * appear)
+
+                val floatX = sin((time / 1600.0) + col * 0.5).toFloat() * 0.6f * density
+                val floatY = cos((time / 1400.0) + row * 0.9).toFloat() * 0.5f * density
+
                 canvas.drawCircle(
-                    baseDotX + floatX + magneticOffsetX, 
-                    baseDotY + floatY + magneticOffsetY, 
-                    dynamicRadius, 
-                    dotPaint
+                    baseDotX + floatX + magneticX,
+                    baseDotY + floatY + magneticY,
+                    radius,
+                    dotPaint,
                 )
             }
         }
-        
+
+        // 音量游标：进度末端留一颗更实的蜜色圆点，读数更明确
         if (isPressed || bloomProgress > 0f) {
-            postInvalidateOnAnimation()
+            cursorPaint.color = accentColor
+            cursorPaint.alpha = (255 * 0.9f * fadeOut).toInt().coerceIn(0, 255)
+            canvas.drawCircle(volumeCursorX, centerY, r * 1.55f, cursorPaint)
         }
+
+        if (isPressed || bloomProgress > 0f) postInvalidateOnAnimation()
     }
 }

@@ -488,6 +488,7 @@ class TabletPlayerHandler(
                     startVolume = currentVolume
                     sbVolumeHint?.max = maxVolume
                     sbVolumeHint?.progress = currentVolume
+                    volumeDotView?.setVolume(if (maxVolume > 0) currentVolume.toFloat() / maxVolume else 0f)
                     handler.removeCallbacks(hideVolumeHintRunnable)
                     llVolumeHint?.alpha = 1f
                     llVolumeHint?.visibility = View.VISIBLE
@@ -501,6 +502,7 @@ class TabletPlayerHandler(
                     val targetVolume = (startVolume + ((deltaX / sensitivityWidth) * maxVolume).toInt()).coerceIn(0, maxVolume)
                     audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, targetVolume, 0)
                     sbVolumeHint?.progress = targetVolume
+                    volumeDotView?.setVolume(if (maxVolume > 0) targetVolume.toFloat() / maxVolume else 0f)
                     volumeDotView?.setTouchPosition(event.x, pressed = true)
                     true
                 }

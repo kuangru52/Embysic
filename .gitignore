@@ -17,4 +17,4 @@ local.properties
 .cxx
 *.apk
 *.aab
-*.hprof
+*.hprofapp/release/

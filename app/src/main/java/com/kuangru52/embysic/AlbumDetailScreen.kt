@@ -380,9 +380,13 @@ private fun AlbumTrackRow(
         ?: track.AlbumArtist
         ?: fallbackArtist
     val qualityTag = remember(track.Id) { getQualityTag(track) }
-    // 只显示服务器给的真实音轨号：单曲合集这类杂乱文件夹本来就没有音轨号，
-    // 按列表位置硬编号（1、2、3…）会给出错误信息，宁可不显示。
-    val trackNumber: Int? = track.IndexNumber?.takeIf { it > 0 }
+    // 真实音轨号优先用服务器解析出的标签值；文件没有标签时，退一步用文件名前缀
+    // （"01 - xxx.flac" 这种）；两者都没有就留空——绝不按列表位置硬编号。
+    val trackNumber: Int? = track.IndexNumber?.takeIf { it > 0 } ?: run {
+        val nameToMatch = track.FileName ?: track.Filename ?: track.Name
+        Regex("""^(\d{1,3})[\s._\-]""").find(nameToMatch.trim())?.groupValues?.get(1)?.toIntOrNull()
+            ?.takeIf { it > 0 }
+    }
 
     Box(
         modifier = Modifier

@@ -141,7 +141,11 @@ class SearchFragment : Fragment() {
                     val searchBackdrop = rememberLayerBackdrop()
                     fragmentBackdrop = searchBackdrop
 
-                    // 整页内容录进同一个 backdrop 层，搜索胶囊/关键词芯片的液态玻璃从这里取景
+                    // 外面这层不录制：玻璃控件必须放在录制层之外。
+                    // 之前把整页（含搜索框/芯片/弹窗）都塞进同一个 layerBackdrop 层，玻璃会采到自己，
+                    // RenderThread 递归准备 RenderNode 直接把栈撑爆（点搜索键闪退）。
+                    Box(modifier = Modifier.fillMaxSize()) {
+                    // 录制层：只录底色光晕 + 列表，搜索胶囊/关键词芯片/确认弹窗从这里取景
                     Box(modifier = Modifier.fillMaxSize().layerBackdrop(searchBackdrop)) {
                         // 0. Honey Bead 底色光晕
                         HoneyGlowBackdrop(isDark = isDark, modifier = Modifier.fillMaxSize())
@@ -205,6 +209,7 @@ class SearchFragment : Fragment() {
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
+                    }   // 关闭录制层：下面的页头/搜索框/芯片都在录制层之外
 
                         // 3. 顶层纯 Compose：返回 + 标题 + 搜索框（挂载状态栏 padding）
                         val queryState = remember { mutableStateOf("") }

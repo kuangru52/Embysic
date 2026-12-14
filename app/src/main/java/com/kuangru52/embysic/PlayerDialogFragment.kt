@@ -483,13 +483,21 @@ fun PlayerComposeScreen(
         ) {
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 中间唱片区 / 歌词区
-            Box(
+            // 中间唱片区 / 歌词区（提示文字要落在唱片底部到歌名之间的正中）
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
+                val discBottom = maxHeight / 2 + 30.dp + 156.dp
+                val gapBelowDisc = maxHeight - discBottom
+                val hintY = if (gapBelowDisc > 32.dp) {
+                    // 唱片底边到歌名之间（含下方 32dp 留白）取正中
+                    discBottom + gapBelowDisc / 2
+                } else {
+                    maxHeight - 16.dp
+                }
                 if (!isLyricsVisible) {
                     // 唱片区 (rlDiscContainer: translationY = 30dp)
                     Box(
@@ -611,49 +619,49 @@ fun PlayerComposeScreen(
                         Box(modifier = Modifier.weight(0.32f).then(blankZone))
                     }
                 }
-            }
 
-            // 模式提示词 / 音量提示 (flHintContainer: 32dp height, marginTop 8dp, marginBottom 4dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(32.dp)
-                    .padding(top = 8.dp, bottom = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (showModeHint) {
-                    Text(
-                        text = modeHintText,
-                        color = p.secondary,
-                        fontSize = 14.sp
-                    )
-                } else if (isVolumeHintVisible) {
-                    val fraction = if (volumeMax > 0) volumeProgress.toFloat() / volumeMax.toFloat() else 0f
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_volume),
-                            contentDescription = null,
-                            tint = p.ink.copy(alpha = 0.55f),
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        LinearProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier
-                                .width(150.dp)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp)),
-                            color = p.honeyDeep,
-                            trackColor = p.ink.copy(alpha = 0.12f)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "${(fraction * 100).toInt()}%",
-                            color = p.secondary,
-                            fontSize = 12.sp
+                // 唱片页：提示文字浮在唱片底部与歌名之间的正中
+                if (!isLyricsVisible && (showModeHint || isVolumeHintVisible)) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = hintY)
+                            .fillMaxWidth()
+                            .height(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayerHint(
+                            showModeHint = showModeHint,
+                            modeHintText = modeHintText,
+                            isVolumeHintVisible = isVolumeHintVisible,
+                            volumeProgress = volumeProgress,
+                            volumeMax = volumeMax,
+                            p = p,
                         )
                     }
                 }
+            }
+
+            // 歌词页把提示放回歌词下方；唱片页这里只留固定高度，保证歌名位置不跳动
+            if (isLyricsVisible) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(32.dp)
+                        .padding(top = 8.dp, bottom = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlayerHint(
+                        showModeHint = showModeHint,
+                        modeHintText = modeHintText,
+                        isVolumeHintVisible = isVolumeHintVisible,
+                        volumeProgress = volumeProgress,
+                        volumeMax = volumeMax,
+                        p = p,
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.height(32.dp))
             }
 
             // 歌名、歌手与收藏按钮
@@ -925,10 +933,10 @@ fun PlayerComposeScreen(
                     color = p.secondary
                 )
 
-                // 播放模式：随机播放 + 循环模式 两个独立按钮（与 Emby 网页端一致）
+                // 播放模式：随机 + 循环两个纯线条图标（无底框，选中墨色、未选浅灰）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     val showHint: (String) -> Unit = { text ->
                         modeHintText = text
@@ -940,7 +948,10 @@ fun PlayerComposeScreen(
                     }
 
                     // 1. 随机播放：只在「打乱/不被打乱」之间切换，不动循环模式
-                    IconButton(
+                    ModeButton(
+                        iconRes = R.drawable.ic_shuffle_vector,
+                        active = shuffleMode,
+                        contentDescription = "随机播放",
                         onClick = {
                             // 与官方一致：随机=把当前队列重排一次，ExoPlayer 自身随机保持关闭
                             val nextShuffle = !PlaybackMode.shuffle
@@ -954,18 +965,17 @@ fun PlayerComposeScreen(
                                 ),
                             )
                         },
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_shuffle_vector),
-                            contentDescription = "随机播放",
-                            tint = if (shuffleMode) p.ink else p.secondary.copy(alpha = 0.4f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                    )
 
                     // 2. 循环模式：顺序播放 → 列表循环 → 单曲循环 → 顺序播放（与官方一致）
-                    IconButton(
+                    ModeButton(
+                        iconRes = when (repeatMode) {
+                            Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one_vector
+                            Player.REPEAT_MODE_ALL -> R.drawable.ic_repeat_vector
+                            else -> R.drawable.ic_sequential_vector
+                        },
+                        active = repeatMode != Player.REPEAT_MODE_OFF,
+                        contentDescription = "循环模式",
                         onClick = {
                             val nextRepeat = PlaybackMode.nextRepeatMode()
                             PlaybackMode.setRepeat(context, nextRepeat)
@@ -981,25 +991,7 @@ fun PlayerComposeScreen(
                                 ),
                             )
                         },
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                id = if (repeatMode == Player.REPEAT_MODE_ONE) {
-                                    R.drawable.ic_repeat_one_vector
-                                } else {
-                                    R.drawable.ic_repeat_vector
-                                },
-                            ),
-                            contentDescription = "循环模式",
-                            tint = if (repeatMode != Player.REPEAT_MODE_OFF) {
-                                p.ink
-                            } else {
-                                p.secondary.copy(alpha = 0.4f)
-                            },
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                    )
                 }
 
                 Text(
@@ -1514,4 +1506,78 @@ fun PlayerDialogDiscPreview() {
 @Composable
 fun PlayerDialogLyricsPreview() {
     PlayerDialogPreviewContent(isLyricsVisible = true)
+}
+
+/** 播放模式提示词 / 音量提示，唱片页和歌词页共用同一份内容。 */
+@Composable
+private fun PlayerHint(
+    showModeHint: Boolean,
+    modeHintText: String,
+    isVolumeHintVisible: Boolean,
+    volumeProgress: Int,
+    volumeMax: Int,
+    p: HoneyPalette,
+) {
+    if (showModeHint) {
+        Text(
+            text = modeHintText,
+            color = p.secondary,
+            fontSize = 14.sp
+        )
+    } else if (isVolumeHintVisible) {
+        val fraction = if (volumeMax > 0) volumeProgress.toFloat() / volumeMax.toFloat() else 0f
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_volume),
+                contentDescription = null,
+                tint = p.ink.copy(alpha = 0.55f),
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier
+                    .width(150.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = p.honeyDeep,
+                trackColor = p.ink.copy(alpha = 0.12f)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "${(fraction * 100).toInt()}%",
+                color = p.secondary,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
+
+/** 播放模式按钮：无底框的纯线条图标，选中用墨色、未选用最淡的灰。 */
+@Composable
+private fun ModeButton(
+    iconRes: Int,
+    active: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    val p = HoneyBead.of(androidx.compose.foundation.isSystemInDarkTheme())
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(id = iconRes),
+            contentDescription = contentDescription,
+            tint = if (active) p.ink else p.tertiary,
+            modifier = Modifier.size(21.dp),
+        )
+    }
 }

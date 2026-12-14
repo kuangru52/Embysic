@@ -633,7 +633,8 @@ class TabletPlayerHandler(
         val resId = when {
             shuffleEnabled -> R.drawable.ic_shuffle_vector
             repeatMode == Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one_vector
-            else -> R.drawable.ic_repeat_vector
+            repeatMode == Player.REPEAT_MODE_ALL -> R.drawable.ic_repeat_vector
+            else -> R.drawable.ic_sequential_vector
         }
         btnPlayMode?.setImageResource(resId)
         val text = hint ?: when {

@@ -409,7 +409,12 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             while (isActive) {
                 val item = exoPlayer.currentMediaItem
-                if (exoPlayer.isPlaying && item != null) {
+                // 与官方客户端一致：固定 10 秒一拍，播放和暂停都上报，暂停状态用 IsPaused 表达。
+                // 只在真正加载过曲目后上报，未开始播放（IDLE）或已播完（ENDED）就跳过。
+                val reportable = item != null &&
+                    exoPlayer.playbackState != Player.STATE_IDLE &&
+                    exoPlayer.playbackState != Player.STATE_ENDED
+                if (reportable && item != null) {
                     val extras = item.mediaMetadata.extras
                     val itemId = getEmbyItemId(item.mediaId, extras)
                     val playSessionId = extras?.getString("play_session_id")

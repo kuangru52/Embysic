@@ -33,7 +33,6 @@ class PlaybackService : MediaSessionService() {
     private lateinit var neteaseApi: NeteaseApiService
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     
-    private val neteasePrefs by lazy { getSharedPreferences("netease_covers", MODE_PRIVATE) }
     private val imageLoader by lazy { ImageLoader(this) }
     private var currentArtworkBitmap: Bitmap? = null
     
@@ -175,14 +174,15 @@ class PlaybackService : MediaSessionService() {
             .build()
             
         startProgressReporting()
+        watchCoverUpdates()
     }
 
     private fun preloadArtwork(item: MediaItem) {
         val baseId = getBaseMediaId(item.mediaId)
-        val cachedPath = neteasePrefs.getString(baseId, null)
-        
-        if (cachedPath != null && File(cachedPath).exists()) {
-            loadBitmap(Uri.fromFile(File(cachedPath)), baseId)
+        val cached = CoverResolver.coverFile(this, baseId)
+
+        if (cached.exists()) {
+            loadBitmap(Uri.fromFile(cached), baseId)
             return
         }
 
@@ -193,26 +193,41 @@ class PlaybackService : MediaSessionService() {
             return
         }
 
-        serviceScope.launch(Dispatchers.IO) {
-            val title = item.mediaMetadata.title?.toString() ?: return@launch
-            val artist = item.mediaMetadata.artist?.toString() ?: ""
-            val album = item.mediaMetadata.albumTitle?.toString() ?: ""
-
-            try {
-                val query = if (album.isNotEmpty()) "$title $album" else "$title $artist"
-                val res = neteaseApi.searchSong(query)
-                val best = res.result?.songs?.let { LyricUtils.findBestMatch(it, title, artist, album, 0L) }
-                val url = best?.album?.picUrl ?: best?.id?.let {
-                    neteaseApi.getSongDetail("[{\"id\":$it}]").songs?.firstOrNull()?.al?.picUrl
-                }
-                if (url != null) {
-                    downloadAndCache(url, baseId)
-                    return@launch
-                }
-            } catch (_: Exception) {}
-
-
+        // 走统一的补封面通道，和列表页/播放页共用同一份缓存，避免各拉一次
+        val title = item.mediaMetadata.title?.toString() ?: return
+        val artist = item.mediaMetadata.artist?.toString().orEmpty()
+        val album = item.mediaMetadata.albumTitle?.toString().orEmpty()
+        serviceScope.launch {
+            val ok = CoverResolver.ensure(this@PlaybackService, baseId, title, artist, album)
+            if (ok) {
+                loadBitmap(Uri.fromFile(CoverResolver.coverFile(this@PlaybackService, baseId)), baseId)
+            }
         }
+    }
+
+    /**
+     * 界面那边（播放页/迷你条/曲库）补到图之后，通知栏和锁屏还停在旧 metadata 上。
+     * 这里盯着 CoverResolver 的版本号，当前这首有了本地图就悄悄把 metadata 换掉。
+     */
+    private fun watchCoverUpdates() {
+        serviceScope.launch {
+            CoverResolver.version.collect { refreshArtworkIfNeeded() }
+        }
+    }
+
+    private fun refreshArtworkIfNeeded() {
+        val item = exoPlayer.currentMediaItem ?: return
+        val baseId = getBaseMediaId(item.mediaId)
+        val file = CoverResolver.coverFile(this, baseId)
+        if (!file.exists()) return
+
+        val currentUri = item.mediaMetadata.artworkUri
+        if (currentUri?.scheme == "file" && currentUri.path == file.absolutePath) return
+
+        val hasPrimary = item.mediaMetadata.extras?.getBoolean("has_primary_image") ?: false
+        if (hasPrimary && currentUri != null) return
+
+        loadBitmap(Uri.fromFile(file), baseId)
     }
 
     private fun loadBitmap(uri: Uri, baseId: String) {
@@ -228,24 +243,11 @@ class PlaybackService : MediaSessionService() {
         imageLoader.enqueue(request)
     }
 
-    private suspend fun downloadAndCache(url: String, baseId: String) {
-        val request = ImageRequest.Builder(this).data(url).allowHardware(false).build()
-        val result = imageLoader.execute(request)
-        if (result is coil.request.SuccessResult) {
-            val bitmap = (result.drawable as BitmapDrawable).bitmap
-            val path = MediaItemUtils.saveCoverToFile(this, baseId, bitmap)
-            if (path != null) {
-                withContext(Dispatchers.Main) {
-                    currentArtworkBitmap = bitmap
-                    updateMetadataWithArtwork(baseId, Uri.fromFile(File(path)))
-                }
-            }
-        }
-    }
-
     private fun updateMetadataWithArtwork(baseId: String, artworkUri: Uri) {
         val currentItem = exoPlayer.currentMediaItem ?: return
         if (getBaseMediaId(currentItem.mediaId) != baseId) return
+        val existingUri = currentItem.mediaMetadata.artworkUri
+        if (existingUri == artworkUri) return
         
         val metadataBuilder = currentItem.mediaMetadata.buildUpon()
             .setArtworkUri(artworkUri)

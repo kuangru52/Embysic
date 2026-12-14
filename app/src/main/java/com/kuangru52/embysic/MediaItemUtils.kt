@@ -169,7 +169,10 @@ object MediaItemUtils {
         val streamUrl = if (song.IsFolder) "" else finalUrl
 
         val durationMs = if (endMs > startMs) (endMs - startMs) else ((song.RunTimeTicks ?: 0L) / 10000)
-        val artworkUrl = song.primaryImageUrl(serverUrl, accessToken, 600)
+        // primaryImageUrl 在没有图时也会退到 ParentId 拼一个 404 地址，所以先用 hasPrimaryImage() 判真伪，
+        // 免得播放页/迷你条拿到一个永远加载失败的地址后彻底不去网上补封面。
+        val hasEmbyArt = song.hasPrimaryImage()
+        val artworkUrl = if (hasEmbyArt) song.primaryImageUrl(serverUrl, accessToken, 600) else null
 
         val source = song.MediaSources?.firstOrNull()
         val mimeType: String? = if (forceDirect) {
@@ -200,7 +203,7 @@ object MediaItemUtils {
             putInt("bitrate", bitrate)
             putBoolean("is_transcoding", !forceDirect)
             putBoolean("is_favorite", song.UserData?.IsFavorite ?: false)
-            putBoolean("has_primary_image", artworkUrl != null)
+            putBoolean("has_primary_image", hasEmbyArt)
             putBoolean("has_lyrics", song.HasLyrics == true)
             putLong("real_start_ms", startMs)
             putString("parent_id", song.ParentId ?: song.AlbumId)

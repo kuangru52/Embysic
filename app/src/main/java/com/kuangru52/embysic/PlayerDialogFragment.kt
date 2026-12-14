@@ -452,21 +452,24 @@ fun PlayerComposeScreen(
         )
 
         val coverVersion by CoverResolver.version.collectAsState()
-        val coverFile = remember(itemId, coverVersion) { File(context.cacheDir, "covers/$itemId.jpg") }
-        // 单曲自己的 /Items/{id}/Images/Primary 在 Emby 上会 500，用建 MediaItem 时算好的封面地址
+        val coverFile = remember(itemId, coverVersion) { CoverResolver.coverFile(context, itemId) }
+        // 曲目在 Emby 上没有真封面时，建 MediaItem 时就不会再塞 image_url / artworkUri，
+        // 这里据此判断要不要去网易云补一张，而不是等一张必然 404 的图挂在那儿。
+        val hasEmbyArt = metadata?.extras?.getBoolean("has_primary_image", false) ?: false
         val extraImageUrl = metadata?.extras?.getString("image_url")?.takeIf { it.isNotBlank() }
 
-        // Emby 这层没图、本地也没缓存：不等用户点歌词，进播放页就自己去网易云补
-        LaunchedEffect(itemId, coverVersion, artworkUri, extraImageUrl) {
-            if (itemId.isNotEmpty() && !coverFile.exists() && artworkUri == null && extraImageUrl.isNullOrBlank()) {
+        LaunchedEffect(itemId, coverVersion, hasEmbyArt, artworkUri) {
+            if (itemId.isNotEmpty() && !coverFile.exists() && (!hasEmbyArt || artworkUri == null)) {
                 CoverResolver.ensure(context, itemId, title, artist, album)
             }
         }
 
         val coverModel: Any? = when {
+            hasEmbyArt && artworkUri != null -> artworkUri
+            hasEmbyArt && !extraImageUrl.isNullOrBlank() -> extraImageUrl
+            coverFile.exists() -> coverFile
             artworkUri != null -> artworkUri
             !extraImageUrl.isNullOrBlank() -> extraImageUrl
-            coverFile.exists() -> coverFile
             else -> null
         }
 

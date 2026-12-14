@@ -111,14 +111,28 @@ fun BottomTabs(
     var mediaId by remember { mutableStateOf(controller?.currentMediaItem?.mediaId?.substringBefore('_') ?: "") }
     var isPlaying by remember { mutableStateOf(controller?.isPlaying ?: false) }
     var progress by remember { mutableFloatStateOf(0f) }
+    // 曲目在 Emby 上到底有没有真封面（没有的话 MediaItem 不会带 artworkUri，需要去网上补）
+    var hasEmbyArt by remember {
+        mutableStateOf(
+            controller?.currentMediaItem?.mediaMetadata?.extras?.getBoolean("has_primary_image", false) ?: false
+        )
+    }
 
-    // Emby 没有封面时 PlaybackService 会把网易云封面存到 cache/covers/{id}.jpg，这里也用它兜底
+    // Emby 没有封面时 CoverResolver 会把网易云封面存到 cache/covers/{id}.jpg，这里也用它兜底
     val hostContext = LocalContext.current
-    val localCover = remember(mediaId, CoverResolver.version.collectAsState().value) {
+    val coverVersion by CoverResolver.version.collectAsState()
+    val localCover = remember(mediaId, coverVersion) {
         if (mediaId.isBlank()) {
             null
         } else {
             CoverResolver.coverFile(hostContext, mediaId).takeIf { it.exists() }
+        }
+    }
+
+    // 迷你条自己也补一次：不依赖播放页被打开过
+    LaunchedEffect(mediaId, coverVersion, hasEmbyArt) {
+        if (mediaId.isNotBlank() && localCover == null && !hasEmbyArt) {
+            CoverResolver.ensure(hostContext, mediaId, title, artist, album)
         }
     }
 
@@ -129,6 +143,7 @@ fun BottomTabs(
                 artist = metadata.artist?.toString() ?: ""
                 album = metadata.albumTitle?.toString() ?: ""
                 artworkUri = metadata.artworkUri
+                hasEmbyArt = metadata.extras?.getBoolean("has_primary_image", false) ?: false
                 mediaId = controller?.currentMediaItem?.mediaId?.substringBefore('_') ?: ""
             }
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
@@ -156,6 +171,7 @@ fun BottomTabs(
         album = album,
         artworkUri = artworkUri,
         localCover = localCover,
+        hasEmbyArt = hasEmbyArt,
         isPlaying = isPlaying,
         progress = progress,
         isDark = isDark,
@@ -196,6 +212,7 @@ fun BottomTabsUI(
     album: String = "",
     artworkUri: Uri? = null,
     localCover: java.io.File? = null,
+    hasEmbyArt: Boolean = false,
     isPlaying: Boolean,
     progress: Float,
     isDark: Boolean = false,
@@ -356,7 +373,7 @@ fun BottomTabsUI(
                 HoneyAlbumPoster(seed = title, isDark = effectiveIsDark)
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(artworkUri ?: localCover)
+                        .data(if (hasEmbyArt && artworkUri != null) artworkUri else (localCover ?: artworkUri))
                         .crossfade(enable = true)
                         .build(),
                     contentDescription = null,

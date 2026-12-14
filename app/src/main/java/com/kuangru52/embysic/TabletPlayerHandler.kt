@@ -299,13 +299,39 @@ class TabletPlayerHandler(
         
         // 显式构造 Emby 图片请求 URL（图片接口需要鉴权，api_key 也要带上）
         val imageUrl = "$serverUrl/emby/Items/$itemId/Images/Primary?MaxWidth=800&api_key=$accessToken"
+        // 没有真封面时不要再往 404 的地址上撞，先看本地补过的封面，再决定要不要去网易云拉
+        val hasEmbyArt = metadata.extras?.getBoolean("has_primary_image", false) ?: false
+        val cachedCover = CoverResolver.coverFile(activity, itemId).takeIf { it.exists() }
 
-        // 加载封面，额外带上认证 Header 兜底
-        ivAlbumArt?.load(imageUrl) {
-            crossfade(600)
-            placeholder(R.drawable.disk)
-            error(R.drawable.disk)
-            addHeader("X-Emby-Authorization", "MediaBrowser Token=\"$accessToken\"")
+        val imageModel: Any? = when {
+            hasEmbyArt -> imageUrl
+            cachedCover != null -> cachedCover
+            else -> null
+        }
+        if (imageModel != null) {
+            ivAlbumArt?.load(imageModel) {
+                crossfade(600)
+                placeholder(R.drawable.disk)
+                error(R.drawable.disk)
+                addHeader("X-Emby-Authorization", "MediaBrowser Token=\"$accessToken\"")
+            }
+        }
+        if (!hasEmbyArt && cachedCover == null) {
+            activity.lifecycleScope.launch {
+                val ok = CoverResolver.ensure(
+                    context = activity,
+                    itemId = itemId,
+                    title = metadata.title?.toString(),
+                    artist = metadata.artist?.toString(),
+                    album = metadata.albumTitle?.toString(),
+                )
+                if (ok) {
+                    ivAlbumArt?.load(CoverResolver.coverFile(activity, itemId)) {
+                        crossfade(500)
+                        placeholder(R.drawable.disk)
+                    }
+                }
+            }
         }
         
         // 只有在明确没有其他可用图片时，再尝试同步网易云
@@ -459,13 +485,40 @@ class TabletPlayerHandler(
                         
                         // 强制显式刷新一下封面，确保它读取的是最新的 newItem
                         val currentTag = ivAlbumArt?.getTag(R.id.ivAlbumArt)
-                        val imageUrl = newItem.mediaMetadata.extras?.getString("image_url")
-                        if ((!imageUrl.isNullOrEmpty()) && (currentTag != imageUrl)) {
-                            ivAlbumArt?.load(imageUrl.toUri()) {
-                                crossfade(600)
-                                listener(onSuccess = { _, _ ->
-                                    ivAlbumArt?.setTag(R.id.ivAlbumArt, imageUrl)
-                                })
+                        val hasEmbyArt = metadata.extras?.getBoolean("has_primary_image", false) ?: false
+                        val imageUrl = metadata.extras?.getString("image_url")
+                        if (hasEmbyArt && !imageUrl.isNullOrEmpty()) {
+                            if (currentTag != imageUrl) {
+                                ivAlbumArt?.load(imageUrl.toUri()) {
+                                    crossfade(600)
+                                    listener(onSuccess = { _, _ ->
+                                        ivAlbumArt?.setTag(R.id.ivAlbumArt, imageUrl)
+                                    })
+                                }
+                            }
+                        } else {
+                            // 换到一首 Emby 没封面的歌：先清掉上一首的图，再用本地缓存/在线补
+                            val baseId = newItem.mediaId.substringBefore('_')
+                            val cached = CoverResolver.coverFile(activity, baseId).takeIf { it.exists() }
+                            ivAlbumArt?.load(cached ?: R.drawable.disk) {
+                                crossfade(300)
+                                placeholder(R.drawable.disk)
+                                error(R.drawable.disk)
+                            }
+                            activity.lifecycleScope.launch {
+                                val ok = CoverResolver.ensure(
+                                    context = activity,
+                                    itemId = baseId,
+                                    title = metadata.title?.toString(),
+                                    artist = metadata.artist?.toString(),
+                                    album = metadata.albumTitle?.toString(),
+                                )
+                                if (ok) {
+                                    ivAlbumArt?.load(CoverResolver.coverFile(activity, baseId)) {
+                                        crossfade(500)
+                                        placeholder(R.drawable.disk)
+                                    }
+                                }
                             }
                         }
                     } catch (e: Exception) { e.printStackTrace() }

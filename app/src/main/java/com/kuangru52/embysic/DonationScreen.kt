@@ -7,6 +7,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -17,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -33,6 +35,10 @@ fun DonationScreen(
     onWeChatClick: () -> Unit = {},
     onQQClick: () -> Unit = {},
     onBackClick: () -> Unit = {},
+    githubUrl: String = "",
+    onGithubClick: () -> Unit = {},
+    updateAvailable: Boolean = false,
+    onUpdateClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // 深浅色统一跟随系统，和应用内其它页面保持一致
@@ -192,15 +198,51 @@ fun DonationScreen(
                     modifier = Modifier.padding(horizontal = HoneyBead.margin),
                 )
 
-                // 页面最底部的版本号
+                // 页面最底部的版本号；有新版本时右侧挂一颗「可更新」胶囊
                 Spacer(Modifier.height(30.dp))
-                Text(
-                    text = "Embysic v${BuildConfig.VERSION_NAME}",
-                    style = HoneyBead.meta.copy(fontSize = 12.sp),
-                    color = p.tertiary.copy(alpha = 0.8f),
-                    textAlign = TextAlign.Center,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Embysic v${BuildConfig.VERSION_NAME}",
+                        style = HoneyBead.meta.copy(fontSize = 12.sp),
+                        color = p.tertiary.copy(alpha = 0.8f),
+                    )
+                    if (updateAvailable) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(p.accent)
+                                .clickable(onClick = onUpdateClick)
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "可更新",
+                                style = HoneyBead.meta.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+
+                // 版本号下面：项目主页，点一下用浏览器打开
+                if (githubUrl.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = githubUrl,
+                        style = HoneyBead.meta.copy(fontSize = 12.sp),
+                        color = p.accent.copy(alpha = 0.9f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onGithubClick)
+                            .padding(vertical = 4.dp),
+                    )
+                }
             }
         }
     }

@@ -53,6 +53,7 @@ class DonationActivity : ComponentActivity() {
     private val aliPayCode = "a6x04287fr0sxv9zqrc0m31"
     private val telegramUrl = "https://t.me/+FFEviJJq9GkyOWFl"
     private val qqGroupId = "1027610757"
+    private val githubUrl = "https://github.com/kuangru52/Embysic"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val isTablet = (resources.configuration.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK) >= Configuration.SCREENLAYOUT_SIZE_LARGE
@@ -73,13 +74,58 @@ class DonationActivity : ComponentActivity() {
         }
 
         setContent {
+            val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+            // 仓库里最新的 release；查到且比当前版本新，就在版本号右边挂一个「可更新」胶囊
+            var latestRelease by remember { mutableStateOf<GithubRelease?>(null) }
+            var showUpdateDialog by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                runCatching { RetrofitClient.githubApi.getLatestRelease() }.getOrNull()?.let { release ->
+                    val latestVersion = release.tag_name.removePrefix("v").removePrefix("V")
+                    if (isNewerVersion(latestVersion)) latestRelease = release
+                }
+            }
             DonationScreen(
                 onAlipayClick = { donateToAlipaySafe() },
                 onWeChatClick = { saveWeChatCodeToGallery() },
                 onQQClick = { joinQQGroup() },
                 onBackClick = { finish() },
+                githubUrl = githubUrl,
+                onGithubClick = { openLink(githubUrl) },
+                updateAvailable = latestRelease != null,
+                onUpdateClick = { showUpdateDialog = true },
+            )
+            GlassUpdateDialog(
+                release = if (showUpdateDialog) latestRelease else null,
+                isDark = isDark,
+                onDismiss = { showUpdateDialog = false },
+                onUpdate = { release ->
+                    openLink(release.html_url)
+                    showUpdateDialog = false
+                },
             )
         }
+    }
+
+    private fun openLink(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (_: Exception) {
+            Toast.makeText(this, "无法打开链接", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 语义化版本逐段比较，和主界面设置页的检测逻辑保持一致。 */
+    private fun isNewerVersion(latestVersion: String): Boolean {
+        val currentParts = BuildConfig.VERSION_NAME.split(".").map { it.toIntOrNull() ?: 0 }
+        val latestParts = latestVersion.split(".").map { it.toIntOrNull() ?: 0 }
+        val maxLength = maxOf(currentParts.size, latestParts.size)
+        for (i in 0 until maxLength) {
+            val currentPart = currentParts.getOrElse(i) { 0 }
+            val latestPart = latestParts.getOrElse(i) { 0 }
+            if (latestPart > currentPart) return true
+            if (latestPart < currentPart) return false
+        }
+        return false
     }
 
     private fun openUrl() {

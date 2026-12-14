@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -235,7 +237,7 @@ fun BottomTabsUI(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp)
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 0.dp)
                 // 播放页展开时淡出、收起时淡入；同时把真实位置交给容器变换做落点
                 .graphicsLayer { alpha = miniBarAlpha }
                 .onGloballyPositioned { coords -> onMiniBarBounds(coords.boundsInWindow()) }
@@ -371,13 +373,38 @@ fun BottomTabsUI(
             }
         }
 
-        // 标签栏保持贴底实色，播放条浮在它上面
+        // 标签栏：贴底液态玻璃（不悬浮、不缩边，尺寸和位置都不变），列表从它下面穿过去被实时采样
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(p.canvas),
+                .drawBackdrop(
+                    backdrop = backdrop ?: emptyBackdrop(),
+                    shape = { RectangleShape },
+                    effects = {
+                        vibrancy()
+                        // 重度模糊：底下滚动的歌名只留一层色块，不会跟标签文字打架
+                        blur(40.dp.toPx())
+                    },
+                )
+                .background(
+                    // 自上而下加深的染色：上沿保持玻璃的通透，标签所在的下半段压住滚动内容
+                    if (effectiveIsDark) {
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.45f),
+                            0.45f to Color.Black.copy(alpha = 0.74f),
+                            1f to Color.Black.copy(alpha = 0.92f),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = 0.45f),
+                            0.45f to Color.White.copy(alpha = 0.74f),
+                            1f to Color.White.copy(alpha = 0.92f),
+                        )
+                    },
+                ),
         ) {
-        Spacer(Modifier.height(4.dp))
+        // 播放条到分隔线之间的留白也算玻璃的一部分，否则中间会漏出一条生硬的内容
+        Spacer(Modifier.height(16.dp))
         HoneyHairline(isDark = effectiveIsDark)
 
         Row(

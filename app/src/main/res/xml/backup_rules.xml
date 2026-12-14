@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Keep account credentials and Emby access tokens out of Android Auto Backup. -->
+    <exclude domain="sharedpref" path="embysic_prefs.xml" />
+</full-backup-content>

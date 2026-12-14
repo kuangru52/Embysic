@@ -1,0 +1,442 @@
+package com.kuangru52.embysic
+
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import android.net.Uri
+import android.os.Bundle
+import androidx.media3.common.*
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.*
+import androidx.media3.session.DefaultMediaNotificationProvider
+import coil.ImageLoader
+import coil.request.ImageRequest
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration.Companion.seconds
+import java.io.File
+
+@UnstableApi
+class PlaybackService : MediaSessionService() {
+    private var mediaSession: MediaSession? = null
+    private lateinit var exoPlayer: ExoPlayer
+    private lateinit var wrappedPlayer: Player
+    private lateinit var cacheDataSourceFactory: CacheDataSource.Factory
+    private var embyApi: EmbyApiService? = null
+    private lateinit var neteaseApi: NeteaseApiService
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    
+    private val neteasePrefs by lazy { getSharedPreferences("netease_covers", MODE_PRIVATE) }
+    private val imageLoader by lazy { ImageLoader(this) }
+    private var currentArtworkBitmap: Bitmap? = null
+    
+    private var lastReportedItemId: String? = null
+    private var currentItemExtras: Bundle? = null
+    private var lastKnownPositionMs: Long = 0
+    // Serialize Emby reports so Start/Progress/Stop cannot race each other.
+    private val playbackReportMutex = Mutex()
+    private var lastStartReportedKey: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        
+        val cache = CacheManager.getCache(this)
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Embysic/${BuildConfig.VERSION_NAME}")
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+        cacheDataSourceFactory = CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(httpDataSourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+        embyApi = RetrofitClient.getEmbyApiService(this)
+        neteaseApi = RetrofitClient.neteaseApi
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                45_000, // Min buffer 45s (increased from 30s)
+                90_000, // Max buffer 90s (increased from 60s)
+                5_000,  // Buffer for playback 5s (increased from 2.5s)
+                10_000  // Buffer for playback after rebuffer 10s (increased from 5s)
+            )
+            .setBackBuffer(30_000, true) // Add 30s back buffer for quick rewinds
+            .build()
+
+        val extractorsFactory = androidx.media3.extractor.DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+
+        exoPlayer = ExoPlayer.Builder(this)
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this, extractorsFactory).setDataSourceFactory(cacheDataSourceFactory))
+            .setLoadControl(loadControl)
+            .build()
+
+        wrappedPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon()
+                .add(COMMAND_PLAY_PAUSE)
+                .add(COMMAND_SEEK_TO_NEXT)
+                .add(COMMAND_SEEK_TO_PREVIOUS)
+                .add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(COMMAND_SEEK_BACK)
+                .add(COMMAND_SEEK_FORWARD)
+                .build()
+        }
+
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val newId = mediaItem?.mediaId
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && newId == lastReportedItemId) return
+
+                if (lastReportedItemId != null) {
+                    reportStop(lastReportedItemId!!, currentItemExtras, lastKnownPositionMs, false)
+                }
+
+                if (mediaItem == null) {
+                    lastReportedItemId = null
+                    currentItemExtras = null
+                    lastKnownPositionMs = 0
+                    return
+                }
+
+                currentArtworkBitmap = null
+                preloadArtwork(mediaItem)
+
+                lastReportedItemId = mediaItem.mediaId
+                currentItemExtras = mediaItem.mediaMetadata.extras
+                lastKnownPositionMs = 0
+                reportStart(mediaItem)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    val item = exoPlayer.currentMediaItem
+                    if (item != null) {
+                        reportStop(item.mediaId, item.mediaMetadata.extras, exoPlayer.duration, true)
+                    }
+                }
+            }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                lastKnownPositionMs = newPosition.positionMs
+            }
+        })
+
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this).build()
+        notificationProvider.setSmallIcon(R.drawable.logo)
+        setMediaNotificationProvider(notificationProvider)
+
+        mediaSession = MediaSession.Builder(this, wrappedPlayer)
+            .setCallback(CustomCallback())
+            .setSessionActivity(
+                android.app.PendingIntent.getActivity(
+                    this,
+                    0,
+                    android.content.Intent(this, HomeActivity::class.java).apply {
+                        putExtra("show_player", true)
+                        flags = android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    },
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            )
+            .build()
+            
+        startProgressReporting()
+    }
+
+    private fun preloadArtwork(item: MediaItem) {
+        val baseId = getBaseMediaId(item.mediaId)
+        val cachedPath = neteasePrefs.getString(baseId, null)
+        
+        if (cachedPath != null && File(cachedPath).exists()) {
+            loadBitmap(Uri.fromFile(File(cachedPath)), baseId)
+            return
+        }
+
+        val embyUri = item.mediaMetadata.artworkUri
+        val hasPrimary = item.mediaMetadata.extras?.getBoolean("has_primary_image") ?: false
+        if (hasPrimary && embyUri != null) {
+            loadBitmap(embyUri, baseId)
+            return
+        }
+
+        serviceScope.launch(Dispatchers.IO) {
+            val title = item.mediaMetadata.title?.toString() ?: return@launch
+            val artist = item.mediaMetadata.artist?.toString() ?: ""
+            val album = item.mediaMetadata.albumTitle?.toString() ?: ""
+
+            try {
+                val query = if (album.isNotEmpty()) "$title $album" else "$title $artist"
+                val res = neteaseApi.searchSong(query)
+                val best = res.result?.songs?.let { LyricUtils.findBestMatch(it, title, artist, album, 0L) }
+                val url = best?.album?.picUrl ?: best?.id?.let {
+                    neteaseApi.getSongDetail("[{\"id\":$it}]").songs?.firstOrNull()?.al?.picUrl
+                }
+                if (url != null) {
+                    downloadAndCache(url, baseId)
+                    return@launch
+                }
+            } catch (_: Exception) {}
+
+
+        }
+    }
+
+    private fun loadBitmap(uri: Uri, baseId: String) {
+        val request = ImageRequest.Builder(this)
+            .data(uri)
+            .allowHardware(false)
+            .size(512)
+            .target(onSuccess = { result ->
+                currentArtworkBitmap = (result as BitmapDrawable).bitmap
+                updateMetadataWithArtwork(baseId, uri)
+            })
+            .build()
+        imageLoader.enqueue(request)
+    }
+
+    private suspend fun downloadAndCache(url: String, baseId: String) {
+        val request = ImageRequest.Builder(this).data(url).allowHardware(false).build()
+        val result = imageLoader.execute(request)
+        if (result is coil.request.SuccessResult) {
+            val bitmap = (result.drawable as BitmapDrawable).bitmap
+            val path = MediaItemUtils.saveCoverToFile(this, baseId, bitmap)
+            if (path != null) {
+                withContext(Dispatchers.Main) {
+                    currentArtworkBitmap = bitmap
+                    updateMetadataWithArtwork(baseId, Uri.fromFile(File(path)))
+                }
+            }
+        }
+    }
+
+    private fun updateMetadataWithArtwork(baseId: String, artworkUri: Uri) {
+        val currentItem = exoPlayer.currentMediaItem ?: return
+        if (getBaseMediaId(currentItem.mediaId) != baseId) return
+        
+        val metadataBuilder = currentItem.mediaMetadata.buildUpon()
+            .setArtworkUri(artworkUri)
+        
+        currentArtworkBitmap?.let {
+            val byteArray = MediaItemUtils.bitmapToByteArray(it)
+            metadataBuilder.setArtworkData(byteArray, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
+
+        val newMetadata = metadataBuilder.build()
+        val newItem = currentItem.buildUpon()
+            .setMediaMetadata(newMetadata)
+            .build()
+
+        val currentIndex = exoPlayer.currentMediaItemIndex
+        exoPlayer.replaceMediaItem(currentIndex, newItem)
+    }
+
+    private fun getBaseMediaId(id: String): String = id.substringBeforeLast("_").takeIf {
+        // Legacy media IDs append the clip start position: ItemId_startMs.
+        it.isNotEmpty() && id.substringAfterLast("_").toLongOrNull() != null
+    } ?: id
+
+    private fun getEmbyItemId(mediaId: String, extras: Bundle?): String =
+        extras?.getString("item_id")?.takeIf { it.isNotBlank() } ?: getBaseMediaId(mediaId)
+
+    private fun getAuthHeader(): String? {
+        val prefs = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
+        val accessToken = prefs.getString("access_token", null)
+        return if (accessToken != null) "MediaBrowser Token=\"$accessToken\"" else null
+    }
+
+    private fun getUserId(): String? {
+        val prefs = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
+        return prefs.getString("user_id", null)
+    }
+
+    private fun reportStart(mediaItem: MediaItem) {
+        // Capture the item/session now. Do not read exoPlayer.currentMediaItem later
+        // inside the coroutine: a fast track change could otherwise report the wrong song.
+        val extras = mediaItem.mediaMetadata.extras
+        val itemId = getEmbyItemId(mediaItem.mediaId, extras)
+        val playSessionId = extras?.getString("play_session_id")
+        val mediaSourceId = extras?.getString("media_source_id") ?: itemId
+        val auth = getAuthHeader() ?: return
+        val userId = getUserId() ?: return
+        val reportKey = "$itemId|${playSessionId.orEmpty()}|$mediaSourceId"
+
+        serviceScope.launch {
+            playbackReportMutex.withLock {
+                if (lastStartReportedKey == reportKey) return@withLock
+                try {
+                    embyApi?.reportPlaybackStart(
+                        auth,
+                        PlaybackReportInfo(
+                            ItemId = itemId,
+                            UserId = userId,
+                            PlaySessionId = playSessionId,
+                            MediaSourceId = mediaSourceId
+                        )
+                    )
+                    lastStartReportedKey = reportKey
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best effort: playback must continue even if Emby reporting fails.
+                }
+            }
+        }
+    }
+
+    private fun reportStop(mediaId: String, extras: Bundle?, positionMs: Long, isEnded: Boolean) {
+        serviceScope.launch {
+            reportStopRequest(mediaId, extras, positionMs, isEnded)
+        }
+    }
+
+    private suspend fun reportStopRequest(
+        mediaId: String,
+        extras: Bundle?,
+        positionMs: Long,
+        isEnded: Boolean
+    ) {
+        val itemId = getEmbyItemId(mediaId, extras)
+        val playSessionId = extras?.getString("play_session_id")
+        val mediaSourceId = extras?.getString("media_source_id") ?: itemId
+        val auth = getAuthHeader() ?: return
+        val userId = getUserId() ?: return
+
+        playbackReportMutex.withLock {
+            try {
+                if (isEnded) {
+                    // A failed "mark played" call should not suppress the stop report.
+                    try {
+                        embyApi?.markPlayed(userId, itemId, auth)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
+                embyApi?.reportPlaybackStop(
+                    auth,
+                    PlaybackReportInfo(
+                        ItemId = itemId,
+                        UserId = userId,
+                        PlaySessionId = playSessionId,
+                        MediaSourceId = mediaSourceId,
+                        PositionTicks = positionMs.coerceAtLeast(0L) * 10000
+                    )
+                )
+                val reportKey = "$itemId|${playSessionId.orEmpty()}|$mediaSourceId"
+                if (lastStartReportedKey == reportKey) lastStartReportedKey = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Playback reporting is best-effort and must not interrupt audio playback.
+            }
+        }
+    }
+
+    private fun startProgressReporting() {
+        serviceScope.launch {
+            while (isActive) {
+                val item = exoPlayer.currentMediaItem
+                if (exoPlayer.isPlaying && item != null) {
+                    val extras = item.mediaMetadata.extras
+                    val itemId = getEmbyItemId(item.mediaId, extras)
+                    val playSessionId = extras?.getString("play_session_id")
+                    val mediaSourceId = extras?.getString("media_source_id") ?: itemId
+                    val auth = getAuthHeader()
+                    val userId = getUserId()
+                    val positionMs = exoPlayer.currentPosition
+
+                    if (auth != null && userId != null) {
+                        playbackReportMutex.withLock {
+                            // Skip a stale progress snapshot if the track changed while waiting.
+                            val current = exoPlayer.currentMediaItem
+                            val currentExtras = current?.mediaMetadata?.extras
+                            val stillSameSession = current != null &&
+                                getEmbyItemId(current.mediaId, currentExtras) == itemId &&
+                                currentExtras?.getString("play_session_id") == playSessionId
+
+                            if (stillSameSession) {
+                                try {
+                                    embyApi?.reportPlaybackProgress(
+                                        auth,
+                                        PlaybackProgressInfo(
+                                            ItemId = itemId,
+                                            UserId = userId,
+                                            PlaySessionId = playSessionId,
+                                            MediaSourceId = mediaSourceId,
+                                            PositionTicks = positionMs.coerceAtLeast(0L) * 10000,
+                                            IsPaused = !exoPlayer.playWhenReady
+                                        )
+                                    )
+                                    lastKnownPositionMs = positionMs
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    // Progress reports are non-fatal.
+                                }
+                            }
+                        }
+                    }
+                }
+                delay(10.seconds)
+            }
+        }
+    }
+
+    private class CustomCallback : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val playerCommands = session.player.availableCommands.buildUpon()
+                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_BACK)
+                .add(Player.COMMAND_SEEK_FORWARD)
+                .build()
+            return MediaSession.ConnectionResult.accept(SessionCommands.EMPTY, playerCommands)
+        }
+
+        override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> {
+            val future = SettableFuture.create<List<MediaItem>>()
+            future.set(mediaItems)
+            return future
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onDestroy() {
+        val finalItemId = lastReportedItemId
+        val finalExtras = currentItemExtras
+        val finalPosition = if (::exoPlayer.isInitialized) exoPlayer.currentPosition else lastKnownPositionMs
+
+        // reportStop() on the service scope was immediately cancelled here in the old
+        // implementation. Give the final best-effort report its own bounded lifetime.
+        if (finalItemId != null) {
+            val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            shutdownScope.launch {
+                try {
+                    withTimeoutOrNull(3_000L) {
+                        reportStopRequest(finalItemId, finalExtras, finalPosition, false)
+                    }
+                } finally {
+                    shutdownScope.cancel()
+                }
+            }
+        }
+
+        serviceScope.cancel()
+        mediaSession?.run {
+            player.release()
+            release()
+            mediaSession = null
+        }
+        super.onDestroy()
+    }
+}

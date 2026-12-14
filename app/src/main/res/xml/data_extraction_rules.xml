@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Do not transfer server credentials or access tokens to cloud backups. -->
+        <exclude domain="sharedpref" path="embysic_prefs.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Require users to authenticate again after moving the app to a new device. -->
+        <exclude domain="sharedpref" path="embysic_prefs.xml" />
+    </device-transfer>
+</data-extraction-rules>

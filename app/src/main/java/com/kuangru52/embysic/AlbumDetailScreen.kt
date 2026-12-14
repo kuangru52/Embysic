@@ -127,7 +127,6 @@ fun AlbumDetailScreen(
             itemsIndexed(tracks, key = { _, item -> item.Id }) { index, track ->
                 val isCurrent = playingBaseId != null && playingBaseId == track.Id
                 AlbumTrackRow(
-                    index = index,
                     track = track,
                     isDark = isDark,
                     isCurrent = isCurrent,
@@ -364,7 +363,6 @@ private fun AlbumActionButton(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumTrackRow(
-    index: Int,
     track: EmbyItem,
     isDark: Boolean,
     isCurrent: Boolean,
@@ -382,6 +380,9 @@ private fun AlbumTrackRow(
         ?: track.AlbumArtist
         ?: fallbackArtist
     val qualityTag = remember(track.Id) { getQualityTag(track) }
+    // 只显示服务器给的真实音轨号：单曲合集这类杂乱文件夹本来就没有音轨号，
+    // 按列表位置硬编号（1、2、3…）会给出错误信息，宁可不显示。
+    val trackNumber: Int? = track.IndexNumber?.takeIf { it > 0 }
 
     Box(
         modifier = Modifier
@@ -411,7 +412,7 @@ private fun AlbumTrackRow(
                     EmberWaveform(isDark = isDark, barCount = 3, modifier = Modifier.size(16.dp), isPlaying = PlaybackUiState.isPlaying)
                 } else {
                     Text(
-                        text = "${index + 1}",
+                        text = trackNumber?.toString() ?: "",
                         style = HoneyBead.meta,
                         color = p.tertiary,
                     )

@@ -12,12 +12,20 @@
     <string name="nav_favorite">Favorite</string>
     <string name="nav_library">Library</string>
     <string name="nav_search">Search</string>
+    <string name="nav_mine">You</string>
+    <string name="search_change_accent">Theme colour</string>
+    <string name="search_random_picks">Random picks</string>
+    <string name="search_latest_music">Latest music</string>
 
     <!-- Player -->
     <string name="not_playing">Not Playing</string>
     <string name="song_title">Song Title</string>
     <string name="artist_name">Artist Name</string>
     <string name="search_hint">Search songs, artists or albums…</string>
+
+    <!-- Folders -->
+    <string name="folder_count_songs">%1$d songs</string>
+    <string name="folder_count_folders">%1$d folders</string>
 
     <!-- Status and Messages -->
     <string name="loading_lyrics">Loading lyrics…</string>
@@ -49,6 +57,7 @@
     <string name="repeat_all">Repeat All</string>
     <string name="repeat_one">Repeat One</string>
     <string name="shuffle">Shuffle</string>
+    <string name="shuffle_off">Shuffle Off</string>
     <string name="repeat_off">Repeat Off</string>
     <string name="queue_cleared_playing">Cleared queue and playing: %1$s</string>
 

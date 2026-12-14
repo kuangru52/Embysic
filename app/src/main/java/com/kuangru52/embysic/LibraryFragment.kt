@@ -1,5 +1,6 @@
 package com.kuangru52.embysic
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.LayoutInflater
@@ -23,9 +24,14 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.remember
 import com.kyant.backdrop.backdrops.layerBackdrop
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import coil.load
 import kotlinx.coroutines.launch
 
@@ -47,6 +53,13 @@ class LibraryFragment : Fragment() {
 
     private lateinit var ivFragmentBackground: android.widget.ImageView
     private lateinit var recyclerView: RecyclerView
+
+    // 列表滚动联动页头收缩
+    private val headerCollapse = CollapsingHeaderState()
+
+    // 列表容器与状态栏高度：页头收缩要直接改这个容器的顶部留白
+    private var listContainer: android.view.View? = null
+    private var statusTopInsetPx = 0
     private lateinit var progressBar: ProgressBar
     private lateinit var adapter: LibraryAdapter
     private lateinit var selectionBar: View
@@ -65,6 +78,36 @@ class LibraryFragment : Fragment() {
         }
 
     private var fragmentBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop? = null
+    // 删除确认弹窗：挂在页面 Compose 树里，液态玻璃直接采样这一页
+    private val confirmRequest = androidx.compose.runtime.mutableStateOf<ConfirmRequest?>(null)
+
+    /** Honey Bead 头部标题（当前层级名），Compose 可观察 */
+    private val headerTitle = androidx.compose.runtime.mutableStateOf("音乐库")
+
+    // 专辑模式（最后一个文件夹里只有曲目时整页换成专辑详情）
+    private val albumMode = androidx.compose.runtime.mutableStateOf(false)
+    private val albumTracks = androidx.compose.runtime.mutableStateOf<List<EmbyItem>>(emptyList())
+    private val albumArtist = androidx.compose.runtime.mutableStateOf("")
+    private val albumCoverUrls = androidx.compose.runtime.mutableStateOf<List<String>>(emptyList())
+
+    /** 专辑页里那行小字：曲目所在的文件夹路径（不是专辑名，专辑名来自曲目 tag）。 */
+    private val albumPath = androidx.compose.runtime.mutableStateOf("")
+
+    /** 每个层级的路径，用来拼「音乐库 / 1单曲-华语 / …」这样的面包屑。 */
+    private val folderPaths = mutableMapOf<String, String>()
+
+    /** 本层文件夹的完整路径，由上一层传进来；专辑页那行小字用它。 */
+    private val folderPath: String by lazy { arguments?.getString("folder_path").orEmpty() }
+
+    /** 侧滑返回时整页（页头 + 背景 + 列表）一起右移的位移，px。 */
+    private val backDragPx = androidx.compose.runtime.mutableFloatStateOf(0f)
+
+    // 正在播放的曲目，用于列表里那行浮起成白卡
+    private val playingMediaId = androidx.compose.runtime.mutableStateOf<String?>(null)
+    private val playingIsPlaying = androidx.compose.runtime.mutableStateOf(false)
+
+    private var currentParentId: String? = null
+    private var currentParentKey: String? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val composeView = androidx.compose.ui.platform.ComposeView(requireContext())
@@ -79,8 +122,28 @@ class LibraryFragment : Fragment() {
                 homeActivity?.homeBackdrop = libraryBackdrop
             }
 
-            androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
-                // 1. 全屏壁纸底层：单独挂载 layerBackdrop(libraryBackdrop)，为卡片提供完全一致的抓图源！
+            // 整页内容都录进同一个 backdrop 层：底部迷你播放条的液态玻璃就从这里取景
+            // 外面再包一层不录制的 Box，删除弹窗放在录制层之外，玻璃才不会采到自己
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier.fillMaxSize(),
+            ) {
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier.fillMaxSize().layerBackdrop(libraryBackdrop),
+            ) {
+                val fgIsDark = homeActivity?.isAppDark() ?: false
+
+                // 侧滑返回时，背景层跟着整页一起右移，左边露出的就是真正的上一层页面
+                val pageShift = Modifier.offset {
+                    androidx.compose.ui.unit.IntOffset(backDragPx.floatValue.toInt(), 0)
+                }
+
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.fillMaxSize().then(pageShift),
+                ) {
+                // 0. Honey Bead 底色光晕
+                HoneyGlowBackdrop(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
+
+                // 1. 全屏壁纸底层（无壁纸模式下 GONE，露出 HoneyGlowBackdrop）
                 androidx.compose.ui.viewinterop.AndroidView(
                     factory = { context ->
                         android.widget.ImageView(context).apply {
@@ -90,10 +153,12 @@ class LibraryFragment : Fragment() {
                             syncBackground()
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .layerBackdrop(libraryBackdrop),
+                    modifier = Modifier.fillMaxSize(),
                 )
+
+                // 1.5 Honey Bead 顶部光洗
+                HoneyGlowWash(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
+                }
 
                 // 2. 前景 Interaction 层：SwipeBackLayout, RecyclerView, selectionBar 等
                 androidx.compose.ui.viewinterop.AndroidView(
@@ -179,9 +244,14 @@ class LibraryFragment : Fragment() {
                             if (selectedItems.isNotEmpty()) showBatchDeleteConfirmation(selectedItems)
                         }
 
+                        listContainer = constraint
+
                         ViewCompat.setOnApplyWindowInsetsListener(constraint) { v, insets ->
                             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-                            v.setPadding(0, systemBars.top, 0, 0)
+                            statusTopInsetPx = systemBars.top
+                            // 标题 83 + 搜索胶囊 58（专辑页不显示胶囊，靠 albumMode 自行全幅布局）
+                            val headerPx = (HoneyBead.headerHeight.value * context.resources.displayMetrics.density).toInt()
+                            v.setPadding(0, systemBars.top + headerPx, 0, 0)
                             insets
                         }
 
@@ -193,6 +263,8 @@ class LibraryFragment : Fragment() {
                         val artistId = arguments?.getString("artist_id")
                         val artistName = arguments?.getString("artist_name")
                         val targetItemId = arguments?.getString("target_item_id")
+                        val albumId = arguments?.getString("album_id")
+                        val albumName = arguments?.getString("album_name")
 
                         (activity as? HomeActivity)?.findViewById<View>(R.id.bottom_container)?.visibility = View.VISIBLE
 
@@ -200,6 +272,9 @@ class LibraryFragment : Fragment() {
                         val myIndex = fragments.indexOf(this@LibraryFragment)
                         val prevFragment = if (myIndex > 0) fragments[myIndex - 1] else if (fragments.size >= 2) fragments[fragments.size - 2] else null
 
+                        swipeBack.setOnDragPxListener { px ->
+                            backDragPx.floatValue = px.toFloat()
+                        }
                         if (prevFragment != null && (parentFragmentManager.backStackEntryCount > 0 || artistId != null || targetItemId != null)) {
                             swipeBack.setPreviousView(prevFragment.view)
                             swipeBack.setOnSwipeBackListener {
@@ -209,6 +284,9 @@ class LibraryFragment : Fragment() {
 
                         if (targetItemId != null) {
                             locateAndLoadParent(targetItemId)
+                        } else if (albumId != null) {
+                            // 从播放页点「歌手 - 专辑」进来：直接落在这张专辑的专辑页
+                            loadItems(albumId, albumName ?: "专辑")
                         } else if (artistId != null) {
                             loadItems(artistId, artistName ?: "层级")
                         } else {
@@ -218,6 +296,70 @@ class LibraryFragment : Fragment() {
                         swipeBack
                     },
                     modifier = Modifier.fillMaxSize(),
+                )
+
+                // 3. 页头 / 专辑页：同样跟着整页一起右移，拖动时不会只剩它钉在原地
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.fillMaxSize().then(pageShift),
+                ) {
+                // 3. 专辑模式：这一层只有曲目（最后一个文件夹）时，整页换成「单张专辑播放详情」
+                if (albumMode.value) {
+                    AlbumDetailScreen(
+                        title = headerTitle.value,
+                        path = albumPath.value,
+                        artist = albumArtist.value,
+                        tracks = albumTracks.value,
+                        coverUrls = albumCoverUrls.value,
+                        isDark = fgIsDark,
+                        playingMediaId = playingMediaId.value,
+                        isPlaying = playingIsPlaying.value,
+                        onBack = { requireActivity().onBackPressedDispatcher.onBackPressed() },
+                        onPlayAll = { playAlbumFrom(0, shuffle = false) },
+                        onShuffle = { playAlbumFrom(0, shuffle = true) },
+                        onTrackClick = { index -> playAlbumFrom(index, shuffle = false) },
+                        onTrackDelete = { item -> showDeleteConfirmation(item) },
+                    )
+                } else {
+                    // 4. 文件夹模式：Honey Bead 页头（标题随当前层级变化），墨环是搜索键
+                    val headerCollapseAnim = androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = headerCollapse.fraction,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.88f,
+                            stiffness = 480f,
+                        ),
+                        label = "headerCollapse",
+                    )
+                    // 页头收缩时把列表容器顶部留白真的压矮（66dp → 44dp），顶部空白变小
+                    val collapseValue = headerCollapseAnim.value
+                    androidx.compose.runtime.SideEffect {
+                        listContainer?.applyCollapsingHeaderInset(statusTopInsetPx, collapseValue)
+                    }
+                    HoneyScreenHeader(
+                        title = headerTitle.value,
+                        isDark = fgIsDark,
+                        collapse = headerCollapseAnim.value,
+                        onRecordClick = {
+                            (activity as? HomeActivity)?.replaceFragment(SearchFragment(), "Search")
+                        },
+                    )
+                }
+
+                // 专辑模式下把底下的 RecyclerView 收起来，避免它继续吃触摸
+                androidx.compose.runtime.LaunchedEffect(albumMode.value) {
+                    if (::recyclerView.isInitialized) {
+                        recyclerView.visibility = if (albumMode.value) View.GONE else View.VISIBLE
+                    }
+                }
+                }
+
+                // 删除确认：液态玻璃弹窗，玻璃采样的就是这一页（列表 + 渐变）
+                }
+
+                GlassConfirmDialog(
+                    request = confirmRequest.value,
+                    isDark = homeActivity?.isAppDark() ?: false,
+                    backdrop = libraryBackdrop,
+                    onDismiss = { confirmRequest.value = null },
                 )
             }
         }
@@ -254,6 +396,9 @@ class LibraryFragment : Fragment() {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             updatePlaybackState((activity as? HomeActivity)?.mediaController?.currentMediaItem)
         }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playingIsPlaying.value = isPlaying
+        }
     }
 
     internal fun syncBackground() {
@@ -261,11 +406,8 @@ class LibraryFragment : Fragment() {
 
         val homeActivity = activity as? HomeActivity
         if (WallpaperManager.getMode(requireContext()) == "none") {
-            val isDark = homeActivity?.isAppDark() ?: false
-            val noneColorInt = if (isDark) android.graphics.Color.rgb(18, 18, 24) else android.graphics.Color.rgb(248, 250, 252)
-            ivFragmentBackground.setImageDrawable(noneColorInt.toDrawable())
-            ivFragmentBackground.alpha = 1.0f
-            ivFragmentBackground.visibility = View.VISIBLE
+            // Honey Bead：露出底层 HoneyGlowBackdrop
+            ivFragmentBackground.visibility = View.GONE
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                 ivFragmentBackground.setRenderEffect(null)
             }
@@ -302,6 +444,8 @@ class LibraryFragment : Fragment() {
     }
 
     private fun updatePlaybackState(mediaItem: MediaItem?) {
+        playingMediaId.value = mediaItem?.mediaId
+        playingIsPlaying.value = (activity as? HomeActivity)?.mediaController?.isPlaying == true
         if (!::adapter.isInitialized) return
         val extras = mediaItem?.mediaMetadata?.extras
         val albumId = extras?.getString("album_id")
@@ -335,6 +479,11 @@ class LibraryFragment : Fragment() {
                         arguments = Bundle().apply {
                             putString("artist_id", item.Id)
                             putString("artist_name", item.Name)
+                            // 目录路径逐层累加，专辑页那行小字不用文件夹名冒充专辑名
+                            putString(
+                                "folder_path",
+                                listOf(folderPath.ifBlank { "音乐库" }, item.Name).joinToString(" / "),
+                            )
                         }
                     }
                     (activity as? HomeActivity)?.replaceFragment(fragment, "Library_${item.Id}")
@@ -352,15 +501,14 @@ class LibraryFragment : Fragment() {
         
         recyclerView.layoutManager = LinearLayoutManager(context)
         recyclerView.adapter = adapter
+        recyclerView.bindCollapsingHeader(headerCollapse)
     }
 
     private fun showBatchDeleteConfirmation(items: List<EmbyItem>) {
-        AlertDialog.Builder(requireContext())
-            .setTitle(R.string.confirm_delete)
-            .setMessage(getString(R.string.batch_delete_msg, items.size))
-            .setPositiveButton(R.string.confirm_delete) { _, _ -> performBatchDelete(items) }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+        confirmRequest.value = ConfirmRequest(
+            title = getString(R.string.confirm_delete),
+            message = getString(R.string.batch_delete_msg, items.size),
+        ) { performBatchDelete(items) }
     }
 
     private fun performBatchDelete(items: List<EmbyItem>) {
@@ -388,12 +536,10 @@ class LibraryFragment : Fragment() {
     }
 
     private fun showDeleteConfirmation(item: EmbyItem) {
-        AlertDialog.Builder(requireContext())
-            .setTitle(R.string.confirm_delete)
-            .setMessage(getString(R.string.delete_msg, item.Name))
-            .setPositiveButton(R.string.confirm_delete) { _, _ -> performDelete(item) }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+        confirmRequest.value = ConfirmRequest(
+            title = getString(R.string.confirm_delete),
+            message = getString(R.string.delete_msg, item.Name),
+        ) { performDelete(item) }
     }
 
     private fun performDelete(item: EmbyItem) {
@@ -415,6 +561,7 @@ class LibraryFragment : Fragment() {
 
     private fun loadItems(parentId: String?, title: String) {
         val service = apiService ?: return
+        headerTitle.value = title
         val currentUserId = userId 
         val currentAuth = authHeader
         val cacheKey = parentId ?: "ROOT"
@@ -446,7 +593,7 @@ class LibraryFragment : Fragment() {
                             recursive = false,
                             auth = currentAuth,
                             includeItemTypes = "Audio,Folder,MusicAlbum,MusicArtist,CollectionFolder",
-                            fields = "Path,ItemCounts,PrimaryImageAspectRatio,Artists,AlbumId,ImageTags,MediaSources,RunTimeTicks,UserData,IndexNumber,ParentIndexNumber,FileName,Filename,SortName,ChildCount,RecursiveItemCount,ParentId,HasLyrics",
+                            fields = EmbyApiService.DEFAULT_FIELDS,
                             sortBy = "IsFolder,SortName",
                             sortOrder = "Ascending",
                         )
@@ -460,7 +607,7 @@ class LibraryFragment : Fragment() {
                         recursive = false, 
                         auth = currentAuth,
                         includeItemTypes = "Audio,Folder,MusicAlbum,MusicArtist,CollectionFolder",
-                        fields = "Path,ItemCounts,PrimaryImageAspectRatio,Artists,AlbumId,ImageTags,MediaSources,RunTimeTicks,UserData,IndexNumber,ParentIndexNumber,FileName,Filename,SortName,ChildCount,RecursiveItemCount,ParentId,HasLyrics",
+                        fields = EmbyApiService.DEFAULT_FIELDS,
                         sortBy = "IsFolder,SortName",
                         sortOrder = "Ascending",
                     )
@@ -483,9 +630,47 @@ class LibraryFragment : Fragment() {
                     ).toList()
 
                 val sortedItems = folders + music
-                
+
+                // 最后一个文件夹：里面只剩曲目 → 整页切换成「单张专辑播放详情」
+                currentParentId = parentId
+                currentParentKey = cacheKey
+                val isAlbumLevel = folders.isEmpty() && music.isNotEmpty()
+                albumMode.value = isAlbumLevel
+                albumTracks.value = if (isAlbumLevel) music else emptyList()
+
+                // 标题：文件夹层沿用文件夹名；进了专辑层，只有整层曲目都属于同一张专辑时才用 tag 里的专辑名。
+                // 像「单曲-华语」这种 23 首来自 23 张专辑的文件夹，硬用第一首的专辑名会误导，仍显示文件夹名。
+                val albumNames = music.mapNotNull { it.Album?.takeIf { name -> name.isNotBlank() } }.distinct()
+                val sharedAlbumName = albumNames.singleOrNull()
+                if (isAlbumLevel) {
+                    if (!sharedAlbumName.isNullOrBlank()) headerTitle.value = sharedAlbumName
+                    // 文件夹路径挪到下面那行小字，不用来冒充专辑名
+                    albumPath.value = folderPath
+                } else {
+                    albumPath.value = ""
+                }
+
+                albumArtist.value = music.firstOrNull()?.let { first ->
+                    first.AlbumArtist
+                        ?: first.Artists?.firstOrNull()
+                        ?: ""
+                } ?: ""
+
+                // 封面候选：曲目自带专辑图 → 文件夹主图，逐个尝试
+                albumCoverUrls.value = if (isAlbumLevel) {
+                    val candidates = mutableListOf<String>()
+                    music.forEach { track ->
+                        track.primaryImageUrl(serverUrl, accessToken, 600)?.let { if (!candidates.contains(it)) candidates.add(it) }
+                        if (candidates.size >= 3) return@forEach
+                    }
+                    parentId?.let {
+                        candidates.add("${serverUrl.trimEnd('/')}/emby/Items/$it/Images/Primary?MaxWidth=600&api_key=$accessToken")
+                    }
+                    candidates
+                } else emptyList()
+
                 var showBackFolder = false
-                if (parentId != null) {
+                if (parentId != null && !isAlbumLevel) {
                     val views = service.getUserViews(userId, authHeader)
                     val musicLibrary = views.Items.find { it.CollectionType == "music" }
                     if ((musicLibrary != null) && (parentId != musicLibrary.Id)) {
@@ -547,6 +732,23 @@ class LibraryFragment : Fragment() {
         controller.shuffleModeEnabled = currentShuffleMode
 
         (activity as? HomeActivity)?.showPlayer()
+    }
+
+    /** 专辑页播放入口：按整张专辑的顺序（或随机）播放，队列沿用 updatePlaylistByMode 的同文件夹逻辑 */
+    private fun playAlbumFrom(index: Int, shuffle: Boolean) {
+        val controller = (activity as? HomeActivity)?.mediaController ?: return
+        val tracks = albumTracks.value
+        if (tracks.isEmpty()) return
+
+        val target = tracks.getOrNull(index) ?: tracks.first()
+        val mediaItem = MediaItemUtils.buildMediaItem(requireContext(), target, serverUrl, accessToken, userId)
+        controller.setMediaItem(mediaItem)
+        controller.prepare()
+        controller.play()
+
+        (activity as? HomeActivity)?.updatePlaylistByMode(shuffle)
+        controller.shuffleModeEnabled = shuffle
+        controller.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
     }
 
     private fun loadPrefs() {

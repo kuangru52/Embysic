@@ -69,10 +69,14 @@ class HomeActivity : AppCompatActivity() {
     var wallpaperVersion by mutableIntStateOf(0)
     var wallpaperBackdrop: LayerBackdrop? by mutableStateOf(null)
     var homeBackdrop: LayerBackdrop? by mutableStateOf(null)
+
+    // 播放页 ⇄ 迷你播放条 的容器变换：1 = 迷你条完全露出，0 = 播放页完全展开
+    var playerTransition by mutableFloatStateOf(1f)
+    // 迷你播放条在窗口里的真实位置，播放页收起时往这里缩
+    var miniPlayerBounds by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
     var themeMode by mutableStateOf("system")
     var appLanguage by mutableStateOf("system")
     var isDevMode by mutableStateOf(value = false)
-    var previousTabBeforeSettings: String = "Recent"
 
     // 全局壁纸模糊度 (100% 独立，绝不混淆或影响底栏 glassBlurRadius)
     var wallpaperBlurRadius by mutableFloatStateOf(18f)
@@ -101,6 +105,9 @@ class HomeActivity : AppCompatActivity() {
 
     var showGlassTuningDialog by mutableStateOf(value = false)
 
+    // 检测到新版本时挂在这里，交给 Compose 层的液态玻璃弹窗渲染
+    var pendingUpdate by mutableStateOf<GithubRelease?>(null)
+
     val authHeader: String
         get() {
             val prefs = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
@@ -112,7 +119,7 @@ class HomeActivity : AppCompatActivity() {
     private var tabletPlayerHandler: TabletPlayerHandler? = null
     var isSwipingBack: Boolean = false
 
-    fun isDarkForce(): Boolean = true
+    fun isDarkForce(): Boolean = isAppDark()
 
     private val recentFragment by lazy { RecentFragment() }
     private val favoriteFragment by lazy { FavoriteFragment() }
@@ -165,10 +172,13 @@ class HomeActivity : AppCompatActivity() {
         }
 
         val prefs = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
-        val savedTab = savedInstanceState?.getString("selected_tab") ?: prefs.getString("last_active_tab", "Recent") ?: "Recent"
+        val savedTabRaw = savedInstanceState?.getString("selected_tab") ?: prefs.getString("last_active_tab", "Recent") ?: "Recent"
+        val savedTab = if (savedTabRaw in listOf("Recent", "Library", "Favorite")) savedTabRaw else "Recent"
         selectedTab = savedTab
 
-        themeMode = prefs.getString("app_theme_mode", "system") ?: "system"
+        // 设置里的深浅色开关已经删掉：界面统一跟随系统
+        themeMode = "system"
+        prefs.edit().putString("app_theme_mode", "system").apply()
         appLanguage = prefs.getString("app_language", "system") ?: "system"
         isDevMode = prefs.getBoolean("developer_mode", false)
         wallpaperBlurRadius = prefs.getFloat("wallpaper_blur_radius", prefs.getFloat("glass_blur_radius", 18f))
@@ -193,6 +203,8 @@ class HomeActivity : AppCompatActivity() {
         searchContrast = prefs.getFloat("search_contrast", 0.15f)
         searchWhitePoint = prefs.getFloat("search_white_point", 0.20f)
 
+        HoneyAccentStore.ensureLoaded(this)
+
         initApiService()
 
         setContent {
@@ -216,6 +228,14 @@ class HomeActivity : AppCompatActivity() {
                     mediaController = mediaController,
                     isDevMode = isDevMode,
                     showGlassTuningDialog = showGlassTuningDialog,
+                    updateRelease = pendingUpdate,
+                    onDismissUpdate = { pendingUpdate = null },
+                    onUpdateClick = { release ->
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_VIEW, release.html_url.toUri()))
+                        }
+                        pendingUpdate = null
+                    },
                     tuningTarget = tuningTarget,
                     onOpenGlassTuning = {
                         tuningTarget = "dock"
@@ -317,11 +337,7 @@ class HomeActivity : AppCompatActivity() {
                     }
                 ) {
                     if (supportFragmentManager.findFragmentById(R.id.fragment_container) == null) {
-                        if (selectedTab == "Settings") {
-                            replaceFragment(SettingsFragment(), "Settings")
-                        } else {
-                            switchTab(selectedTab)
-                        }
+                        switchTab(selectedTab)
                     }
                 }
             }
@@ -358,16 +374,13 @@ class HomeActivity : AppCompatActivity() {
 
                     // 核心逻辑：若 Fragment 回退栈中有子目录/子层级/设置 Fragment，优先 popBackStack 返回上级
                     if (supportFragmentManager.backStackEntryCount > 0) {
-                        if (selectedTab == "Settings") {
-                            selectedTab = previousTabBeforeSettings
-                        }
                         supportFragmentManager.popBackStack()
                         return
                     }
 
-                    if (selectedTab != "Library") {
-                        selectedTab = "Library"
-                        switchTab("Library")
+                    if (selectedTab != "Recent") {
+                        selectedTab = "Recent"
+                        switchTab("Recent")
                         return
                     }
 
@@ -416,8 +429,14 @@ class HomeActivity : AppCompatActivity() {
                                     saveLastPlayedMetadata(it)
                                 }
                             }
+
+                            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                                // 驱动列表里「正在播放」的波形律动
+                                PlaybackUiState.isPlaying = isPlaying
+                            }
                         },
                     )
+                    PlaybackUiState.isPlaying = controller.isPlaying
                     updateBackground(controller.currentMediaItem)
                 }
 
@@ -576,14 +595,13 @@ class HomeActivity : AppCompatActivity() {
             findAllBgViews(rootContent)
 
             if (mode == "none") {
-                val noneColorInt = if (isDark) android.graphics.Color.rgb(18, 18, 24) else android.graphics.Color.rgb(248, 250, 252)
+                // Honey Bead：不铺底色，直接隐藏壁纸层，让 HoneyGlowBackdrop 透出来
                 for (iv in backgroundViews) {
-                    iv.visibility = View.VISIBLE
+                    iv.visibility = View.GONE
                     iv.alpha = 1.0f
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         iv.setRenderEffect(null)
                     }
-                    iv.setImageDrawable(noneColorInt.toDrawable())
                 }
                 return@launch
             }
@@ -720,7 +738,7 @@ class HomeActivity : AppCompatActivity() {
         Toast.makeText(this, "正在扫描曲库...", Toast.LENGTH_SHORT).show()
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                apiService?.refreshItem("1", authHeader)
+                apiService?.refreshLibrary(authHeader)
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@HomeActivity, "扫描完成", Toast.LENGTH_SHORT).show()
                 }
@@ -733,11 +751,9 @@ class HomeActivity : AppCompatActivity() {
     }
 
     fun isAppDark(): Boolean {
-        return when (themeMode) {
-            "light" -> false
-            "dark" -> true
-            else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        }
+        // 深浅色不再由应用内开关决定，始终跟随系统的深色/浅色模式
+        return (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
     }
 
     fun updateStatusBarIcons() {
@@ -756,18 +772,12 @@ class HomeActivity : AppCompatActivity() {
                 if (f is PlayerDialogFragment) {
                     isPlayerShown = true
                 }
-                if (f is SettingsFragment) {
-                    selectedTab = "Settings"
-                }
             }
 
             override fun onFragmentPaused(fm: androidx.fragment.app.FragmentManager, f: Fragment) {
                 super.onFragmentPaused(fm, f)
                 if (f is PlayerDialogFragment) {
                     isPlayerShown = false
-                }
-                if (f is SettingsFragment && (selectedTab == "Settings")) {
-                    selectedTab = "Library"
                 }
             }
         }, false)
@@ -921,18 +931,12 @@ class HomeActivity : AppCompatActivity() {
     }
 
     fun replaceFragment(fragment: Fragment, tag: String? = null) {
-        if (fragment is SettingsFragment) {
-            if (selectedTab != "Settings") {
-                previousTabBeforeSettings = selectedTab
-            }
-            selectedTab = "Settings"
-        }
         val fragmentTag = tag ?: fragment.javaClass.simpleName
         val transaction = supportFragmentManager.beginTransaction()
-        transaction.setCustomAnimations(
-            R.anim.ios_slide_in_right, 0,
-            0, R.anim.ios_slide_out_right,
-        )
+        // 之前这里挂的是 400ms 的 iOS 侧滑动画，动画期间上一层还留在容器里，
+        // 而 Honey Bead 页面本身没有不透明底，两层列表会叠在一起变成「半透明」。
+        // 现在直接硬切 + 重排序，旧页在新页出现前就已经隐藏，不会再透出来。
+        transaction.setReorderingAllowed(true)
         val currentFragment = supportFragmentManager.findFragmentById(R.id.fragment_container)
         if (currentFragment != null) {
             transaction.add(R.id.fragment_container, fragment)
@@ -953,9 +957,6 @@ class HomeActivity : AppCompatActivity() {
     }
 
     fun popBackStackWithNoAnim() {
-        if (selectedTab == "Settings") {
-            selectedTab = previousTabBeforeSettings
-        }
         supportFragmentManager.popBackStack()
     }
 
@@ -992,18 +993,8 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun showUpdateDialog(release: GithubRelease) {
-        val message = "版本：${release.tag_name}\n\n更新内容：\n${release.body}"
-        val downloadUrl = release.html_url
-
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("发现新版本")
-            .setMessage(message)
-            .setPositiveButton("立即更新") { _, _ ->
-                val intent = Intent(Intent.ACTION_VIEW, downloadUrl.toUri())
-                startActivity(intent)
-            }
-            .setNegativeButton("稍后", null)
-            .show()
+        // 交给 Compose 层的液态玻璃弹窗渲染
+        pendingUpdate = release
     }
 }
 
@@ -1019,6 +1010,10 @@ fun HomeScreen(
     mediaController: MediaController?,
     isDevMode: Boolean,
     showGlassTuningDialog: Boolean,
+    // 发现新版本时的液态玻璃弹窗
+    updateRelease: GithubRelease? = null,
+    onDismissUpdate: () -> Unit = {},
+    onUpdateClick: (GithubRelease) -> Unit = {},
     tuningTarget: String = "dock",
     onOpenGlassTuning: () -> Unit,
     onCloseGlassTuning: () -> Unit,
@@ -1062,6 +1057,9 @@ fun HomeScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        // Layer 0: Honey Bead 底色光晕（无壁纸模式下就是整页底）
+        HoneyGlowBackdrop(isDark = currentIsDark, modifier = Modifier.fillMaxSize())
+
         // Layer 1 (底层): 壁纸 + 歌曲列表容器 -> 挂载 Modifier.layerBackdrop(homeBackdrop) 实时抓取像素画面供底栏采样！
         Box(
             modifier = Modifier
@@ -1069,11 +1067,7 @@ fun HomeScreen(
                 .then(if (!isPreview) Modifier.layerBackdrop(homeBackdrop) else Modifier),
         ) {
             if (isPreview) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(ComposeColor(0xFF1E1E2C)),
-                )
+                HoneyGlowBackdrop(isDark = currentIsDark, modifier = Modifier.fillMaxSize())
             } else {
                 // 1.1 壁纸底层 -> 挂载 layerBackdrop(wallpaperBackdrop) 专门捕获壁纸图像供卡片采样！
                 key(currentWallpaperVersion) {
@@ -1106,8 +1100,8 @@ fun HomeScreen(
             }
         }
 
-        // Layer 2 & 3 (中层玻璃底座 + 顶层前景内容): 只有在非 Settings 状态下才显示底栏！
-        if (selectedTab != "Settings") {
+        // Layer 2 & 3 (中层玻璃底座 + 顶层前景内容): 底栏在所有标签页常驻（含「我的」）
+        run {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1132,6 +1126,8 @@ fun HomeScreen(
                     contrast = glassContrast,
                     whitePoint = glassWhitePoint,
                     backdrop = homeBackdrop,
+                    miniBarAlpha = homeActivity?.playerTransition ?: 1f,
+                    onMiniBarBounds = { rect -> homeActivity?.miniPlayerBounds = rect },
                 )
             }
         }
@@ -1187,6 +1183,15 @@ fun HomeScreen(
                 }
             },
             modifier = Modifier.fillMaxSize(),
+        )
+
+        // Layer 5：新版本提示（液态玻璃，实时取样 homeBackdrop）
+        GlassUpdateDialog(
+            release = updateRelease,
+            isDark = currentIsDark,
+            backdrop = homeBackdrop,
+            onDismiss = onDismissUpdate,
+            onUpdate = onUpdateClick,
         )
     }
 }

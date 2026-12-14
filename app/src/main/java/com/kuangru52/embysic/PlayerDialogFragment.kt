@@ -16,6 +16,8 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -26,6 +28,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,7 +51,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -88,6 +95,10 @@ class PlayerDialogFragment : BottomSheetDialogFragment() {
 
     private var apiService: EmbyApiService? = null
     private var heartLayoutInstance: HeartLayout? = null
+    // 缩回迷你播放条的收尾动作，返回键触发 onCancel 时复用
+    private var closeAction: (() -> Unit)? = null
+    private var closingToMini = false
+    private var miniPlayerTransitioned = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,10 +111,14 @@ class PlayerDialogFragment : BottomSheetDialogFragment() {
             state = BottomSheetBehavior.STATE_EXPANDED
             skipCollapsed = true
             isHideable = true
-            isDraggable = true
+            // 下滑关闭改由 Compose 自己做「缩回迷你播放条」的容器变换，避免 sheet 一路滑出屏幕
+            isDraggable = false
         }
         dialog.window?.let { window ->
-            window.setWindowAnimations(R.style.PlayerDialogAnimation)
+            // 动效自己画，关掉系统窗口动画与遮罩，收缩过程中才能看到底下的迷你播放条
+            window.setWindowAnimations(0)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window.setDimAmount(0f)
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             WindowCompat.setDecorFitsSystemWindows(window, false)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
@@ -166,28 +181,106 @@ class PlayerDialogFragment : BottomSheetDialogFragment() {
         composeView.setContent {
             var heartLayoutState by remember { mutableStateOf<HeartLayout?>(null) }
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                p?.let { activePlayer ->
-                    PlayerComposeScreen(
-                        player = activePlayer,
-                        apiService = apiService,
-                        onDismiss = { dismiss() },
-                        heartLayout = heartLayoutState,
-                    )
+            val host = remember { activity as? HomeActivity }
+            val scope = rememberCoroutineScope()
+            var dragPx by remember { mutableFloatStateOf(0f) }
+
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val screenH = constraints.maxHeight.toFloat()
+                val density = resources.displayMetrics.density
+                // 竖直位移：0 = 整页占据屏幕；screenH = 完全滑出屏幕底部
+                val slideY = remember { Animatable(screenH) }
+
+                LaunchedEffect(Unit) {
+                    slideY.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
                 }
 
-                AndroidView(
-                    factory = { context ->
-                        HeartLayout(context).also { 
-                            heartLayoutInstance = it 
-                            heartLayoutState = it
+                val closeToMini: () -> Unit = {
+                    if (!closingToMini) {
+                        closingToMini = true
+                        scope.launch {
+                            // 把已经拖下来的位移交接到 slideY 上再继续下推，
+                            // 否则松手瞬间会弹回顶部重新滑一遍，看起来很不跟手
+                            val from = (slideY.value + dragPx).coerceIn(0f, screenH)
+                            dragPx = 0f
+                            slideY.snapTo(from)
+                            val remain = ((screenH - from) / screenH).coerceIn(0f, 1f)
+                            slideY.animateTo(
+                                screenH,
+                                tween(
+                                    (260f * remain).toInt().coerceIn(70, 260),
+                                    easing = FastOutSlowInEasing,
+                                ),
+                            )
+                            dismissAllowingStateLoss()
                         }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    }
+                }
+                SideEffect { closeAction = closeToMini }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            // 只做竖直位移，全程不透明：下滑时不应该变半透明
+                            translationY = slideY.value + dragPx
+                        },
+                ) {
+                    val settleBack: () -> Unit = {
+                        scope.launch {
+                            androidx.compose.animation.core.animate(
+                                initialValue = dragPx,
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.7f, stiffness = 380f),
+                            ) { value, _ -> dragPx = value }
+                        }
+                    }
+                    val releasePull: () -> Unit = {
+                        val threshold = maxOf(120f * density, screenH * 0.08f)
+                        if (dragPx > threshold) closeToMini() else settleBack()
+                    }
+                    p?.let { activePlayer ->
+                        PlayerComposeScreen(
+                            player = activePlayer,
+                            apiService = apiService,
+                            onDismiss = closeToMini,
+                            heartLayout = heartLayoutState,
+                            onPullDown = { delta -> dragPx = (dragPx + delta).coerceAtLeast(0f) },
+                            onPullRelease = releasePull,
+                            onPullCancel = settleBack,
+                        )
+                    }
+
+                    AndroidView(
+                        factory = { context ->
+                            HeartLayout(context).also {
+                                heartLayoutInstance = it
+                                heartLayoutState = it
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
         return composeView
+    }
+
+    override fun onCancel(dialog: android.content.DialogInterface) {
+        // 返回键手势也走「缩回迷你播放条」，不再直接消失
+        val action = closeAction
+        if ((action != null) && !closingToMini) {
+            action()
+        } else {
+            super.onCancel(dialog)
+        }
+    }
+
+    override fun onDismiss(dialog: android.content.DialogInterface) {
+        // 兜底：系统/返回键直接关掉时也把迷你播放条还原
+        (activity as? HomeActivity)?.playerTransition = 1f
+        closeAction = null
+        super.onDismiss(dialog)
     }
 }
 
@@ -198,9 +291,18 @@ fun PlayerComposeScreen(
     apiService: EmbyApiService?,
     onDismiss: () -> Unit,
     heartLayout: HeartLayout? = null,
+    // 下滑收起播放页：由内部各手势区上报位移，外层负责动画与落点
+    onPullDown: ((Float) -> Unit)? = null,
+    onPullRelease: (() -> Unit)? = null,
+    onPullCancel: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val activity = context as? AppCompatActivity
+
+    // Honey Bead token：跟随应用主题
+    val homeActivityForTheme = context.findHomeActivity()
+    val isDark = homeActivityForTheme?.isAppDark() ?: androidx.compose.foundation.isSystemInDarkTheme()
+    val p = HoneyBead.of(isDark)
     val handler = remember { Handler(Looper.getMainLooper()) }
 
     var currentItem by remember { mutableStateOf(player.currentMediaItem) }
@@ -293,38 +395,21 @@ fun PlayerComposeScreen(
     // 定制拉取 Emby/网易云歌词
     LaunchedEffect(itemId, isLyricsVisible) {
         if (isLyricsVisible && lyricsLines.isEmpty() && itemId.isNotEmpty()) {
-            val prefs = context.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE)
-            val accessToken = prefs.getString("access_token", "") ?: ""
-            val authHeader = "MediaBrowser Token=\"$accessToken\""
-
             if (LyricUtils.lyricsCache.containsKey(itemId)) {
                 lyricsLines = LyricUtils.lyricsCache[itemId]!!
             } else {
-                try {
-                    val response = apiService?.getLyrics(itemId, authHeader)
-                    val rawLines = response?.Lines ?: response?.Lyrics ?: response?.LyricLines
-                    @Suppress("UNCHECKED_CAST")
-                    val actualLines = rawLines as? List<LyricLine>
-                    if (!actualLines.isNullOrEmpty()) {
-                        val header = listOf(LrcLine(-1, title), LrcLine(-1, artist))
-                        val parsed = actualLines.asSequence().map { LrcLine(it.StartTicks?.let { t -> t / 10000 } ?: it.Start?.let { t -> (t * 1000).toLong() } ?: 0L, it.Text ?: "") }
-                            .filter { it.text.isNotBlank() }.sortedBy { it.timeMs }.toList()
-                        val finalLrc = header + parsed
-                        LyricUtils.lyricsCache[itemId] = finalLrc
-                        lyricsLines = finalLrc
-                    } else {
-                        LyricUtils.fetchNeteaseMetadata(
-                            context = context,
-                            itemId = itemId,
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            durationMs = safeDuration,
-                        ) { lines ->
-                            lyricsLines = lines
-                        }
-                    }
-                } catch (_: Exception) {
+                // Emby 把歌词存成字幕流，走 Subtitles/{index}/Stream.js；没有才降级到网易云
+                val embyLines = EmbyLyrics.fetch(
+                    context = context,
+                    itemId = itemId,
+                    mediaSourceId = metadata?.extras?.getString("media_source_id"),
+                    title = title,
+                    artist = artist,
+                )
+                if (embyLines.isNotEmpty()) {
+                    LyricUtils.lyricsCache[itemId] = embyLines
+                    lyricsLines = embyLines
+                } else {
                     LyricUtils.fetchNeteaseMetadata(
                         context = context,
                         itemId = itemId,
@@ -356,43 +441,26 @@ fun PlayerComposeScreen(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(screenCornerRadiusDp))
-            .background(Color.Black)
+            .background(p.canvas)
             .clickable { if (isLyricsVisible) isLyricsVisible = false }
     ) {
-        // 1. 动态高斯模糊背景 (根据当前唱片/封面图高斯模糊渲染，完全还原原版)
-        val coverFile = remember(itemId) { File(context.cacheDir, "covers/$itemId.jpg") }
-        val prefs = remember { context.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE) }
-        val serverUrl = remember { prefs.getString("server_url", "")?.trimEnd('/') ?: "" }
-        val imageUrl = "$serverUrl/emby/Items/$itemId/Images/Primary?MaxWidth=800"
-
-        val coverModel: Any = when {
-            artworkUri != null -> artworkUri
-            coverFile.exists() -> coverFile
-            else -> imageUrl
-        }
-
-        val blurRequest = remember(coverModel) {
-            ImageRequest.Builder(context)
-                .data(coverModel)
-                .allowHardware(false)
-                .transformations(BlurTransformation(context, 25, 4))
-                .crossfade(true)
-                .build()
-        }
-
-        AsyncImage(
-            model = blurRequest,
-            contentDescription = null,
+        // 1. Honey Bead 底色光晕（替代原来的模糊封面背景）
+        HoneyGlowBackdrop(
+            isDark = isDark,
             modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
+            glowHeightFraction = 0.5f,
         )
 
-        // 黑色 25% 遮罩层 (#40000000)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0x40000000))
-        )
+        val coverFile = remember(itemId) { File(context.cacheDir, "covers/$itemId.jpg") }
+        // 单曲自己的 /Items/{id}/Images/Primary 在 Emby 上会 500，用建 MediaItem 时算好的封面地址
+        val extraImageUrl = metadata?.extras?.getString("image_url")?.takeIf { it.isNotBlank() }
+
+        val coverModel: Any? = when {
+            artworkUri != null -> artworkUri
+            !extraImageUrl.isNullOrBlank() -> extraImageUrl
+            coverFile.exists() -> coverFile
+            else -> null
+        }
 
         // 2. 主内容区域
         Column(
@@ -417,14 +485,15 @@ fun PlayerComposeScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .offset(y = 30.dp)
-                            .clickable { isLyricsVisible = true },
+                            .clickable { isLyricsVisible = true }
+                            .pullDownToDismiss(onPullDown, onPullRelease, onPullCancel),
                         contentAlignment = Alignment.Center
                     ) {
                         // 1. 唱片盘框 Ring (310dp x 310dp)
                         Surface(
                             shape = CircleShape,
-                            color = Color(0x10FFFFFF),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+                            color = p.ink.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, p.hairline),
                             modifier = Modifier.size(310.dp)
                         ) {}
 
@@ -442,19 +511,20 @@ fun PlayerComposeScreen(
                                 contentScale = ContentScale.Fit
                             )
 
-                            // 200dp 圆形专辑封面
+                            // 200dp 圆形专辑封面（兜底用 Honey Bead 扁平海报，不再出现旧 logo）
                             Surface(
                                 shape = CircleShape,
                                 modifier = Modifier.size(200.dp)
                             ) {
-                                AsyncImage(
-                                    model = coverModel,
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop,
-                                    placeholder = painterResource(id = R.drawable.logo),
-                                    error = painterResource(id = R.drawable.logo)
-                                )
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    HoneyAlbumPoster(seed = title, isDark = isDark)
+                                    AsyncImage(
+                                        model = coverModel,
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                }
                             }
                         }
 
@@ -472,28 +542,30 @@ fun PlayerComposeScreen(
                         )
                     }
                 } else {
-                    // 歌词区：点击歌词跳转播放，点击空白部位返回旋转唱片
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                isLyricsVisible = false
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val listState = rememberLazyListState()
-                        LaunchedEffect(activeLyricIndex) {
-                            if (lyricsLines.isNotEmpty() && (activeLyricIndex in lyricsLines.indices)) {
-                                listState.animateScrollToItem(activeLyricIndex)
-                            }
+                    // 歌词区：中间歌词列表自己滚动；两侧空白点一下回唱片、下滑收起播放页
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(activeLyricIndex) {
+                        val idx = activeLyricIndex
+                        if (lyricsLines.isNotEmpty() && (idx in lyricsLines.indices) && !listState.isScrollInProgress) {
+                            listState.animateScrollToItem(idx)
                         }
+                    }
+                    val blankZone = Modifier
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { isLyricsVisible = false }
+                        .pullDownToDismiss(onPullDown, onPullRelease, onPullCancel)
+
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(0.32f).then(blankZone))
 
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                             contentPadding = PaddingValues(vertical = 120.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -502,19 +574,21 @@ fun PlayerComposeScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 10.dp, horizontal = 16.dp),
+                                        .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = line.text,
                                         fontSize = if (isActive) 18.sp else 15.sp,
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isActive) Color.White else Color.White.copy(alpha = 0.5f),
+                                        color = if (isActive) p.ink else p.ink.copy(alpha = 0.38f),
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier
                                             .clickable {
                                                 if (line.timeMs >= 0) {
+                                                    // 点哪一句就从这一句开始播
                                                     player.seekTo(line.timeMs)
+                                                    player.play()
                                                 }
                                             }
                                             .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -522,6 +596,8 @@ fun PlayerComposeScreen(
                                 }
                             }
                         }
+
+                        Box(modifier = Modifier.weight(0.32f).then(blankZone))
                     }
                 }
             }
@@ -537,7 +613,7 @@ fun PlayerComposeScreen(
                 if (showModeHint) {
                     Text(
                         text = modeHintText,
-                        color = Color.White.copy(alpha = 0.8f),
+                        color = p.secondary,
                         fontSize = 14.sp
                     )
                 } else if (isVolumeHintVisible) {
@@ -545,7 +621,7 @@ fun PlayerComposeScreen(
                         Icon(
                             painter = painterResource(id = R.drawable.ic_music_note),
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = p.ink,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -553,10 +629,10 @@ fun PlayerComposeScreen(
                             progress = { if (volumeMax > 0) volumeProgress.toFloat() / volumeMax.toFloat() else 0f },
                             modifier = Modifier
                                 .width(180.dp)
-                                .height(2.5.dp)
+                                .height(3.dp)
                                 .clip(RoundedCornerShape(2.dp)),
-                            color = Color.White,
-                            trackColor = Color.White.copy(alpha = 0.2f)
+                            color = p.honeyDeep,
+                            trackColor = p.ink.copy(alpha = 0.12f)
                         )
                     }
                 }
@@ -582,31 +658,32 @@ fun PlayerComposeScreen(
                 ) {
                     Text(
                         text = title,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        style = HoneyBead.title,
+                        color = p.ink,
                         maxLines = 1,
                         modifier = Modifier.basicMarquee()
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = artistAlbumText,
-                        fontSize = 16.sp,
-                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 15.sp,
+                        color = p.secondary,
                         maxLines = 1,
                         modifier = Modifier
                             .basicMarquee()
                             .clickable {
-                                val artistId = metadata?.extras?.getString("artist_id")
-                                if (artistId != null) {
+                                // 点「歌手 · 专辑」直接进这张专辑的专辑页（专辑页拿不到才退回所在文件夹）
+                                val albumId = metadata?.extras?.getString("album_id")?.takeIf { it.isNotBlank() }
+                                    ?: metadata?.extras?.getString("parent_id")?.takeIf { it.isNotBlank() }
+                                if (albumId != null) {
                                     onDismiss()
                                     val fragment = LibraryFragment().apply {
                                         arguments = Bundle().apply {
-                                            putString("artist_id", artistId)
-                                            putString("artist_name", artist)
+                                            putString("album_id", albumId)
+                                            putString("album_name", album)
                                         }
                                     }
-                                    (activity as? HomeActivity)?.replaceFragment(fragment, "artist_$artistId")
+                                    (activity as? HomeActivity)?.replaceFragment(fragment, "album_$albumId")
                                 }
                             }
                     )
@@ -673,7 +750,7 @@ fun PlayerComposeScreen(
                     Icon(
                         painter = painterResource(id = if (isFavorite) R.drawable.ic_heart else R.drawable.ic_heart_border),
                         contentDescription = "收藏",
-                        tint = if (isFavorite) Color.Red else Color.White.copy(alpha = 0.4f),
+                        tint = if (isFavorite) p.accent else p.tertiary,
                         modifier = Modifier.size(32.dp)
                     )
                 }
@@ -687,7 +764,7 @@ fun PlayerComposeScreen(
             Text(
                 text = qualityText,
                 fontSize = 11.sp,
-                color = if (!isTranscoding) Color.Yellow else Color.White.copy(alpha = 0.7f),
+                color = if (!isTranscoding) p.accent else p.tertiary,
                 modifier = Modifier
                     .padding(top = 12.dp)
                     .clickable {
@@ -704,6 +781,9 @@ fun PlayerComposeScreen(
                             MediaItemUtils.isForceDirectMode = !MediaItemUtils.isForceDirectMode
                             val currentPos = player.currentPosition
                             val prefsEdit = context.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE)
+                            prefsEdit.edit()
+                                .putBoolean("play_force_direct", MediaItemUtils.isForceDirectMode)
+                                .apply()
                             val server = prefsEdit.getString("server_url", "") ?: ""
                             val token = prefsEdit.getString("access_token", "") ?: ""
                             val uId = prefsEdit.getString("user_id", "") ?: ""
@@ -734,62 +814,83 @@ fun PlayerComposeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp)
-                    .height(18.dp)
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                isDraggingSeekBar = true
-                                val width = size.width.toFloat()
-                                if (width > 0) {
-                                    val fraction = (offset.x / width).coerceIn(0f, 1f)
-                                    dragProgressMs = (fraction * safeDuration).toLong()
+                    .height(24.dp)
+                    .pointerInput(safeDuration) {
+                        // 按下就跟随（点哪跳哪），拖动过程中只更新预览，抬手才真正 seek
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val width = size.width.toFloat()
+                            if (width <= 0f) return@awaitEachGesture
+
+                            fun msAt(x: Float): Long =
+                                ((x / width).coerceIn(0f, 1f) * safeDuration).toLong()
+
+                            val wasPlaying = player.playWhenReady
+                            isDraggingSeekBar = true
+                            dragProgressMs = msAt(down.position.x)
+                            down.consume()
+
+                            var pointer = down
+                            while (pointer.pressed) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.positionChanged()) {
+                                    dragProgressMs = msAt(change.position.x)
+                                    change.consume()
                                 }
-                            },
-                            onDragEnd = {
-                                val targetMs = dragProgressMs
-                                MediaItemUtils.seekToPosition(player, targetMs)
-                                activity?.lifecycleScope?.launch {
-                                    delay(500.milliseconds)
-                                    isDraggingSeekBar = false
-                                }
-                            },
-                            onDragCancel = {
-                                isDraggingSeekBar = false
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                val width = size.width.toFloat()
-                                if (width > 0) {
-                                    val fraction = (change.position.x / width).coerceIn(0f, 1f)
-                                    dragProgressMs = (fraction * safeDuration).toLong()
-                                }
+                                pointer = change
                             }
-                        )
+
+                            MediaItemUtils.seekToPosition(player, dragProgressMs)
+                            isDraggingSeekBar = false
+                            // 拖动不该改变播放状态：原本在播就继续播
+                            if (wasPlaying) player.play()
+                        }
                     },
                 contentAlignment = Alignment.CenterStart
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.5.dp)
-                        .clip(RoundedCornerShape(1.25.dp))
-                        .background(Color.White.copy(alpha = 0.25f))
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(p.ink.copy(alpha = 0.10f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(progressFraction)
-                            .background(Color.White)
+                            .background(p.honeyDeep)
                     )
                 }
 
-                // 8dp 纯白圆点滑块
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White,
+                // 18dp 蜜珠滑块：白环 + 蜜色珠 + 墨色瞳孔
+                Row(
                     modifier = Modifier
-                        .offset(x = with(density) { (progressFraction * (context.resources.displayMetrics.widthPixels - 56.dp.toPx())).toDp() })
-                        .size(8.dp)
-                ) {}
+                        .offset(x = with(density) { ((progressFraction * (context.resources.displayMetrics.widthPixels - 56.dp.toPx())) - 9.dp.toPx()).toDp() }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .background(Color.White, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(13.dp)
+                                .background(p.honeyDeep, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp)
+                                    .offset(x = 2.dp, y = 1.dp)
+                                    .background(p.ink, CircleShape),
+                            )
+                        }
+                    }
+                }
             }
 
             // 播放时间行 (marginTop = 4dp)
@@ -803,64 +904,91 @@ fun PlayerComposeScreen(
                 Text(
                     text = formatTime(displayPos),
                     fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.7f)
+                    color = p.secondary
                 )
 
-                // 播放模式按钮 (24dp)
-                val playModeIcon = when {
-                    shuffleMode -> R.drawable.ic_shuffle_vector
-                    repeatMode == Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one_vector
-                    else -> R.drawable.ic_repeat_vector
-                }
-
-                IconButton(
-                    onClick = {
-                        val nextRepeat: Int
-                        val nextShuffle: Boolean
-                        val hint: String
-
-                        when {
-                            shuffleMode -> {
-                                nextRepeat = Player.REPEAT_MODE_ONE
-                                nextShuffle = false
-                                hint = context.getString(R.string.repeat_one)
-                            }
-                            repeatMode == Player.REPEAT_MODE_ONE -> {
-                                nextRepeat = Player.REPEAT_MODE_ALL
-                                nextShuffle = false
-                                hint = context.getString(R.string.repeat_all)
-                            }
-                            else -> {
-                                nextRepeat = Player.REPEAT_MODE_ALL
-                                nextShuffle = true
-                                hint = context.getString(R.string.shuffle)
-                            }
-                        }
-
-                        player.repeatMode = nextRepeat
-                        player.shuffleModeEnabled = nextShuffle
-                        (activity as? HomeActivity)?.updatePlaylistByMode(nextShuffle)
-
-                        modeHintText = hint
+                // 播放模式：随机播放 + 循环模式 两个独立按钮（与 Emby 网页端一致）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val showHint: (String) -> Unit = { text ->
+                        modeHintText = text
                         showModeHint = true
                         activity?.lifecycleScope?.launch {
                             delay(2000.milliseconds)
                             showModeHint = false
                         }
-                    },
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(id = playModeIcon),
-                        contentDescription = "播放模式",
-                        tint = Color.White.copy(alpha = 0.7f)
-                    )
+                    }
+
+                    // 1. 随机播放：只在「打乱/不被打乱」之间切换，不动循环模式
+                    IconButton(
+                        onClick = {
+                            val nextShuffle = !shuffleMode
+                            player.shuffleModeEnabled = nextShuffle
+                            shuffleMode = nextShuffle
+                            (activity as? HomeActivity)?.updatePlaylistByMode(nextShuffle)
+                            showHint(
+                                context.getString(
+                                    if (nextShuffle) R.string.shuffle else R.string.shuffle_off,
+                                ),
+                            )
+                        },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_shuffle_vector),
+                            contentDescription = "随机播放",
+                            tint = if (shuffleMode) p.ink else p.secondary.copy(alpha = 0.4f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+
+                    // 2. 循环模式：顺序播放 → 列表循环 → 单曲循环 → 顺序播放
+                    IconButton(
+                        onClick = {
+                            val nextRepeat = when (repeatMode) {
+                                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                                Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
+                                else -> Player.REPEAT_MODE_ALL
+                            }
+                            player.repeatMode = nextRepeat
+                            repeatMode = nextRepeat
+                            showHint(
+                                context.getString(
+                                    when (nextRepeat) {
+                                        Player.REPEAT_MODE_ONE -> R.string.repeat_one
+                                        Player.REPEAT_MODE_ALL -> R.string.repeat_all
+                                        else -> R.string.repeat_off
+                                    },
+                                ),
+                            )
+                        },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                id = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                                    R.drawable.ic_repeat_one_vector
+                                } else {
+                                    R.drawable.ic_repeat_vector
+                                },
+                            ),
+                            contentDescription = "循环模式",
+                            tint = if (repeatMode != Player.REPEAT_MODE_OFF) {
+                                p.ink
+                            } else {
+                                p.secondary.copy(alpha = 0.4f)
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
 
                 Text(
                     text = formatTime(safeDuration),
                     fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.7f)
+                    color = p.secondary
                 )
             }
 
@@ -882,28 +1010,33 @@ fun PlayerComposeScreen(
                     Icon(
                         painter = painterResource(id = R.drawable.ic_skip_previous_vector),
                         contentDescription = "上一首",
-                        tint = Color.White,
+                        tint = p.ink,
                         modifier = Modifier.size(36.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(32.dp))
+                Spacer(modifier = Modifier.width(28.dp))
 
-                IconButton(
-                    onClick = {
-                        if (isPlaying) player.pause() else player.play()
-                    },
-                    modifier = Modifier.size(72.dp)
+                // 主播放键：Honey Bead 的墨色实心圆
+                Box(
+                    modifier = Modifier
+                        .size(68.dp)
+                        .clip(CircleShape)
+                        .background(p.ink)
+                        .clickable {
+                            if (isPlaying) player.pause() else player.play()
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         painter = painterResource(id = if (isPlaying) R.drawable.ic_pause_vector else R.drawable.ic_play_vector),
                         contentDescription = "播放暂停",
-                        tint = Color.White,
-                        modifier = Modifier.size(56.dp)
+                        tint = p.canvas,
+                        modifier = Modifier.size(32.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(32.dp))
+                Spacer(modifier = Modifier.width(28.dp))
 
                 IconButton(
                     onClick = {
@@ -915,7 +1048,7 @@ fun PlayerComposeScreen(
                     Icon(
                         painter = painterResource(id = R.drawable.ic_skip_next_vector),
                         contentDescription = "下一首",
-                        tint = Color.White,
+                        tint = p.ink,
                         modifier = Modifier.size(36.dp)
                     )
                 }
@@ -992,6 +1125,33 @@ private fun formatTime(ms: Long): String {
     return String.format(Locale.getDefault(), "%02d:%02d", min, sec)
 }
 
+/**
+ * 下滑收起播放页的手势：只接管向下的竖直拖拽，向上拖或水平操作一律放行，
+ * 因此放在歌词列表两侧的空白区里不会影响歌词自己滚动。
+ */
+private fun Modifier.pullDownToDismiss(
+    onPullDown: ((Float) -> Unit)?,
+    onPullRelease: (() -> Unit)?,
+    onPullCancel: (() -> Unit)?,
+): Modifier {
+    if (onPullDown == null) return this
+    return this.pointerInput(onPullRelease, onPullCancel) {
+        var pulled = false
+        detectVerticalDragGestures(
+            onDragStart = { pulled = false },
+            onDragEnd = { if (pulled) onPullRelease?.invoke() else onPullCancel?.invoke() },
+            onDragCancel = { if (pulled) onPullCancel?.invoke() },
+            onVerticalDrag = { change, amount ->
+                if ((amount > 0f) || pulled) {
+                    pulled = true
+                    onPullDown.invoke(amount)
+                    change.consume()
+                }
+            },
+        )
+    }
+}
+
 // --- Android Studio 1:1 高保真动态背景与效果预览 ---
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -1021,6 +1181,7 @@ fun PlayerDialogPreviewContent(
     )
 ) {
     val context = LocalContext.current
+    val p = HoneyBead.of(androidx.compose.foundation.isSystemInDarkTheme())
     var lyricsVisible by remember { mutableStateOf(isLyricsVisible) }
 
     Box(
@@ -1090,12 +1251,7 @@ fun PlayerDialogPreviewContent(
                                 shape = CircleShape,
                                 modifier = Modifier.size(200.dp)
                             ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.logo),
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
+                                HoneyAlbumPoster(seed = "Embysic", isDark = true)
                             }
                         }
 
@@ -1140,7 +1296,7 @@ fun PlayerDialogPreviewContent(
                                         text = line.text,
                                         fontSize = if (isActive) 18.sp else 15.sp,
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isActive) Color.White else Color.White.copy(alpha = 0.5f),
+                                        color = if (isActive) p.ink else p.ink.copy(alpha = 0.38f),
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier
                                             .clickable { lyricsVisible = false }
@@ -1190,7 +1346,7 @@ fun PlayerDialogPreviewContent(
                     Icon(
                         painter = painterResource(id = if (isFavorite) R.drawable.ic_heart else R.drawable.ic_heart_border),
                         contentDescription = "收藏",
-                        tint = if (isFavorite) Color.Red else Color.White.copy(alpha = 0.4f),
+                        tint = if (isFavorite) p.accent else p.tertiary,
                         modifier = Modifier.size(32.dp)
                     )
                 }
@@ -1279,7 +1435,7 @@ fun PlayerDialogPreviewContent(
                     Icon(
                         painter = painterResource(id = R.drawable.ic_skip_previous_vector),
                         contentDescription = "上一首",
-                        tint = Color.White,
+                        tint = p.ink,
                         modifier = Modifier.size(36.dp)
                     )
                 }
@@ -1301,7 +1457,7 @@ fun PlayerDialogPreviewContent(
                     Icon(
                         painter = painterResource(id = R.drawable.ic_skip_next_vector),
                         contentDescription = "下一首",
-                        tint = Color.White,
+                        tint = p.ink,
                         modifier = Modifier.size(36.dp)
                     )
                 }

@@ -43,6 +43,8 @@ class PlaybackService : MediaSessionService() {
     // Serialize Emby reports so Start/Progress/Stop cannot race each other.
     private val playbackReportMutex = Mutex()
     private var lastStartReportedKey: String? = null
+    // 源码直连失败过的那一首，避免错误回调和转码兜底来回循环
+    private var fallbackTriedId: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -128,6 +130,23 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
                 lastKnownPositionMs = newPosition.positionMs
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // Pushing a snapshot on pause/resume keeps Emby's dashboard state and the stored
+                // resume position in sync; the periodic loop only runs while actually playing.
+                reportProgressSnapshot(paused = !isPlaying)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                // 源码直连解不了的容器（APE 等）：同一首改用服务端转码再播一次
+                val item = exoPlayer.currentMediaItem ?: return
+                if (fallbackTriedId == item.mediaId) return
+                val fallback = MediaItemUtils.transcodeFallback(this@PlaybackService, item) ?: return
+                fallbackTriedId = item.mediaId
+                exoPlayer.setMediaItem(fallback)
+                exoPlayer.prepare()
+                exoPlayer.play()
             }
         })
 
@@ -251,13 +270,18 @@ class PlaybackService : MediaSessionService() {
     private fun getAuthHeader(): String? {
         val prefs = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
         val accessToken = prefs.getString("access_token", null)
-        return if (accessToken != null) "MediaBrowser Token=\"$accessToken\"" else null
+        // Full identity header: Emby binds a playback session to the DeviceId carried here.
+        return if (!accessToken.isNullOrEmpty()) EmbyAuth.header(this) else null
     }
 
     private fun getUserId(): String? {
         val prefs = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
         return prefs.getString("user_id", null)
     }
+
+    /** Emby shows the real playback method in its dashboard, so report what actually happens. */
+    private fun playMethod(extras: Bundle?): String =
+        if (extras?.getBoolean("is_transcoding") == true) "Transcode" else "DirectPlay"
 
     private fun reportStart(mediaItem: MediaItem) {
         // Capture the item/session now. Do not read exoPlayer.currentMediaItem later
@@ -280,7 +304,8 @@ class PlaybackService : MediaSessionService() {
                             ItemId = itemId,
                             UserId = userId,
                             PlaySessionId = playSessionId,
-                            MediaSourceId = mediaSourceId
+                            MediaSourceId = mediaSourceId,
+                            PlayMethod = playMethod(extras)
                         )
                     )
                     lastStartReportedKey = reportKey
@@ -329,7 +354,8 @@ class PlaybackService : MediaSessionService() {
                         UserId = userId,
                         PlaySessionId = playSessionId,
                         MediaSourceId = mediaSourceId,
-                        PositionTicks = positionMs.coerceAtLeast(0L) * 10000
+                        PositionTicks = positionMs.coerceAtLeast(0L) * 10000,
+                        PlayMethod = playMethod(extras)
                     )
                 )
                 val reportKey = "$itemId|${playSessionId.orEmpty()}|$mediaSourceId"
@@ -338,6 +364,42 @@ class PlaybackService : MediaSessionService() {
                 throw e
             } catch (_: Exception) {
                 // Playback reporting is best-effort and must not interrupt audio playback.
+            }
+        }
+    }
+
+    /** Fire an immediate progress report (used on pause / resume, outside the periodic loop). */
+    private fun reportProgressSnapshot(paused: Boolean) {
+        val item = exoPlayer.currentMediaItem ?: return
+        val extras = item.mediaMetadata.extras
+        val itemId = getEmbyItemId(item.mediaId, extras)
+        val playSessionId = extras?.getString("play_session_id")
+        val mediaSourceId = extras?.getString("media_source_id") ?: itemId
+        val auth = getAuthHeader() ?: return
+        val userId = getUserId() ?: return
+        val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+
+        serviceScope.launch {
+            playbackReportMutex.withLock {
+                try {
+                    embyApi?.reportPlaybackProgress(
+                        auth,
+                        PlaybackProgressInfo(
+                            ItemId = itemId,
+                            UserId = userId,
+                            PlaySessionId = playSessionId,
+                            MediaSourceId = mediaSourceId,
+                            PositionTicks = positionMs * 10000,
+                            IsPaused = paused,
+                            PlayMethod = playMethod(extras)
+                        )
+                    )
+                    lastKnownPositionMs = positionMs
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Non-fatal.
+                }
             }
         }
     }
@@ -374,7 +436,8 @@ class PlaybackService : MediaSessionService() {
                                             PlaySessionId = playSessionId,
                                             MediaSourceId = mediaSourceId,
                                             PositionTicks = positionMs.coerceAtLeast(0L) * 10000,
-                                            IsPaused = !exoPlayer.playWhenReady
+                                            IsPaused = !exoPlayer.playWhenReady,
+                                            PlayMethod = playMethod(currentExtras)
                                         )
                                     )
                                     lastKnownPositionMs = positionMs

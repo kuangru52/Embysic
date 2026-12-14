@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.core.graphics.withSave
 import androidx.core.graphics.withScale
+import androidx.compose.ui.graphics.toArgb
 import androidx.customview.widget.ViewDragHelper
 
 @androidx.media3.common.util.UnstableApi
@@ -29,7 +30,15 @@ class SwipeBackLayout @JvmOverloads constructor(
     private var dragOffset = 0f
     private val ignoreViews = mutableListOf<View>()
 
-    private var wasPreviousViewHidden = false
+    /** 上一层 view 原本是隐藏的（Fragment hide 会置 GONE），拖动时临时放出来，松手取消再收回去。 */
+    private var prevShown = false
+    private var prevOriginalVisibility = View.GONE
+
+    /** 把拖动位移（px）报给页面，让页头/背景跟列表一起平移。 */
+    private var onDragPx: ((Int) -> Unit)? = null
+
+    /** 只用来画当前页左缘那道阴影。 */
+    private val shadowPaint = Paint()
 
     fun addIgnoreView(view: View) {
         ignoreViews.add(view)
@@ -37,6 +46,10 @@ class SwipeBackLayout @JvmOverloads constructor(
 
     fun setPreviousView(view: View?) {
         this.previousView = view
+    }
+
+    fun setOnDragPxListener(listener: (Int) -> Unit) {
+        onDragPx = listener
     }
 
     override fun onViewAdded(child: View) {
@@ -68,14 +81,8 @@ class SwipeBackLayout @JvmOverloads constructor(
 
                 override fun onViewPositionChanged(changedView: View, left: Int, top: Int, dx: Int, dy: Int) {
                     dragOffset = left.toFloat() / width.coerceAtLeast(1)
-                    
-                    if (dragOffset > 0f) {
-                        if (previousView != null && previousView?.visibility != VISIBLE) {
-                            wasPreviousViewHidden = true
-                            previousView?.visibility = VISIBLE
-                        }
-                    }
-                    
+                    applyPreviousView(dragOffset)
+                    onDragPx?.invoke(left)
                     invalidate()
                 }
 
@@ -156,41 +163,64 @@ class SwipeBackLayout @JvmOverloads constructor(
                 swipeBackListener = null
                 listener?.invoke()
             } else if (dragOffset <= 0f) {
-                if (wasPreviousViewHidden && previousView != null) {
-                    previousView?.visibility = GONE
-                    wasPreviousViewHidden = false
-                }
                 (context as? HomeActivity)?.isSwipingBack = false
+                restorePreviousView()
+                onDragPx?.invoke(0)
             }
         }
     }
 
-    override fun dispatchDraw(canvas: Canvas) {
-        if (dragOffset > 0f && previousView != null) {
-            canvas.withSave {
-                previousView?.let { v ->
-                    val scale = 0.95f + (0.05f * dragOffset)
-                    canvas.withScale(scale, scale, (width / 2).toFloat(), (height / 2).toFloat()) {
-                        canvas.translate(-width * 0.15f * (1f - dragOffset), 0f)
-                        v.draw(canvas)
-                    }
-
-                    val paint = Paint().apply {
-                        shader = LinearGradient(
-                            0f, 0f, shadowWidth, 0f,
-                            intArrayOf(
-                                android.graphics.Color.argb((0.20f * (1f - dragOffset) * 255).toInt(), 0, 0, 0),
-                                android.graphics.Color.TRANSPARENT,
-                            ),
-                            null,
-                            Shader.TileMode.CLAMP,
-                        )
-                    }
-                    canvas.drawRect(0f, 0f, shadowWidth, height.toFloat(), paint)
-                }
-            }
+    /**
+     * iOS 式可预览返回：把上一层 Fragment 的 view 真正露出来（不是画一份假的），
+     * 从 -15% / 0.95 缩放滑回原位；当前页则由页面自己整体右移（页头、背景、列表一起走），
+     * 所以露出来的左边那块看到的是货真价实的上一级页面。
+     */
+    private fun applyPreviousView(offset: Float) {
+        val prev = previousView ?: return
+        if (offset <= 0f) {
+            restorePreviousView()
+            return
         }
+        if (!prevShown) {
+            prevOriginalVisibility = prev.visibility
+            prev.visibility = View.VISIBLE
+            prevShown = true
+            prev.pivotX = prev.width / 2f
+            prev.pivotY = prev.height / 2f
+        }
+        val scale = 0.95f + 0.05f * offset
+        prev.scaleX = scale
+        prev.scaleY = scale
+        prev.translationX = -width * 0.15f * (1f - offset)
+    }
+
+    private fun restorePreviousView() {
+        val prev = previousView ?: return
+        if (!prevShown) return
+        prev.scaleX = 1f
+        prev.scaleY = 1f
+        prev.translationX = 0f
+        prev.visibility = prevOriginalVisibility
+        prevShown = false
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
+        // 当前页左缘压在上一层上的那道阴影
+        if (dragOffset > 0f) {
+            val edge = contentView?.left ?: 0
+            if (edge <= 1) return
+            val start = (edge - shadowWidth).coerceAtLeast(0f)
+            val alpha = (0.22f * (1f - dragOffset * 0.4f) * 255).toInt().coerceIn(0, 255)
+            shadowPaint.shader = LinearGradient(
+                start, 0f, edge.toFloat(), 0f,
+                intArrayOf(android.graphics.Color.TRANSPARENT, android.graphics.Color.argb(alpha, 0, 0, 0)),
+                null,
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(start, 0f, edge.toFloat(), height.toFloat(), shadowPaint)
+            shadowPaint.shader = null
+        }
     }
 
     fun setOnSwipeBackListener(listener: () -> Unit) {

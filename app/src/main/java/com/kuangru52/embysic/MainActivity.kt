@@ -70,10 +70,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         super.onCreate(savedInstanceState)
-        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES)
+        // 深浅色统一跟随系统：应用内的深浅色开关已移除，不再读 app_theme_mode
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+        )
 
-        // 设置播放模式默认值
-        MediaItemUtils.isForceDirectMode = false
+        // 设置播放模式默认值：默认源码直连（Static=true 支持 Range，进度条才能精确拖动）
+        MediaItemUtils.isForceDirectMode = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
+            .getBoolean("play_force_direct", true)
         
         // 沉浸式与键盘适配
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -209,15 +213,13 @@ fun LoginScreen(
     var usernameState by remember { mutableStateOf("") }
     var passwordState by remember { mutableStateOf("") }
 
-    val backgroundBrush = getLoginBackgroundBrush()
+    val loginIsDark = isSystemInDarkTheme()
 
     LiquidGlassBackdropScaffold(
         backLayerContent = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(backgroundBrush),
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                HoneyGlowBackdrop(isDark = loginIsDark, modifier = Modifier.fillMaxSize())
+            }
         },
         frontLayerContent = {
             if (useTabletLayout) {
@@ -259,8 +261,9 @@ fun PhoneLoginLayout(
     onAboutClick: (() -> Unit)? = null,
 ) {
     val isDark = isSystemInDarkTheme()
-    val contentColor = if (isDark) ComposeColor.White else ComposeColor.Black
-    
+    val p = HoneyBead.of(isDark)
+    val contentColor = p.ink
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -274,22 +277,33 @@ fun PhoneLoginLayout(
                 .statusBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(modifier = Modifier.height(64.dp))
+            Spacer(modifier = Modifier.height(56.dp))
 
-            Text(
-                text = "Embysic",
-                fontSize = 48.sp,
-                fontWeight = FontWeight.Black,
-                color = contentColor,
-                letterSpacing = 2.sp,
-            )
-            Text(
-                text = "重新爱上音乐！",
-                fontSize = 16.sp,
-                color = contentColor.copy(alpha = 0.6f),
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(top = 8.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Emby music player",
+                        style = HoneyBead.eyebrow,
+                        color = p.ink.copy(alpha = 0.62f),
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Embysic",
+                        style = HoneyBead.display,
+                        color = p.ink,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "重新爱上音乐！",
+                        style = HoneyBead.meta,
+                        color = p.secondary,
+                    )
+                }
+                RecordRing(isDark = isDark, modifier = Modifier.size(28.dp))
+            }
 
             Spacer(modifier = Modifier.weight(1f))
 
@@ -303,14 +317,14 @@ fun PhoneLoginLayout(
                 onLogin = onLogin,
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             AboutUsButton(onAboutClick = onAboutClick)
 
-            Spacer(modifier = Modifier.height(24.dp))
-            
+            Spacer(modifier = Modifier.height(20.dp))
+
             VersionText()
-            
+
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -355,7 +369,9 @@ fun TabletLoginLayout(
     onLogin: () -> Unit,
     onAboutClick: (() -> Unit)? = null
 ) {
-    val contentColor = ComposeColor.White
+    val tabletLoginDark = isSystemInDarkTheme()
+    val p = HoneyBead.of(tabletLoginDark)
+    val contentColor = p.ink
 
     Box(
         modifier = Modifier
@@ -494,13 +510,13 @@ fun VerticalDivider() {
             && (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
     
     val isDark = if (isTabletLandscape) true else isSystemInDarkTheme()
-    val color = if (isDark) ComposeColor.White else ComposeColor.Black
+    val p = HoneyBead.of(isDark)
     Box(
         modifier = Modifier
             .fillMaxHeight()
             .width(1.dp)
             .padding(vertical = 64.dp)
-            .background(color.copy(alpha = 0.1f))
+            .background(p.hairline)
     )
 }
 
@@ -519,20 +535,17 @@ fun LoginForm(
             && (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
     
     val isDark = if (isTabletLandscape) true else isSystemInDarkTheme()
-    val contentColor = if (isDark) ComposeColor.White else ComposeColor.Black
-    
+    val p = HoneyBead.of(isDark)
+    val contentColor = p.ink
+
     Column {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .border(
-                    1.dp, 
-                    contentColor.copy(alpha = 0.15f), 
-                    RoundedCornerShape(24.dp)
-                ),
-            color = contentColor.copy(alpha = 0.08f),
-            tonalElevation = 2.dp
+                .clip(HoneyBead.cardShape)
+                .border(1.dp, p.hairline, HoneyBead.cardShape),
+            color = p.surface,
+            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 LoginInput(
@@ -558,31 +571,25 @@ fun LoginForm(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         Surface(
             onClick = onLogin,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .border(
-                    0.5.dp, 
-                    contentColor.copy(alpha = 0.4f), 
-                    RoundedCornerShape(28.dp)
-                ),
-            color = contentColor.copy(alpha = 0.1f),
-            tonalElevation = 8.dp
+                .height(HoneyBead.buttonHeight)
+                .clip(HoneyBead.buttonShape),
+            color = p.ink,
+            tonalElevation = 0.dp
         ) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "登 录", 
-                    fontSize = 18.sp, 
-                    color = contentColor,
-                    style = MaterialTheme.typography.titleMedium
+                    "登 录",
+                    style = HoneyBead.button,
+                    color = p.canvas,
                 )
             }
         }
@@ -596,7 +603,7 @@ fun AboutUsButton(onAboutClick: (() -> Unit)? = null) {
             && (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
     
     val isDark = if (isTabletLandscape) true else isSystemInDarkTheme()
-    val contentColor = if (isDark) ComposeColor.White else ComposeColor.Black
+    val p = HoneyBead.of(isDark)
 
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -613,26 +620,26 @@ fun AboutUsButton(onAboutClick: (() -> Unit)? = null) {
         },
         interactionSource = interactionSource,
         modifier = Modifier
-            .height(44.dp)
+            .height(HoneyBead.compactButtonHeight + 4.dp)
             .padding(horizontal = if (isFocused) 0.dp else 4.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = if (isFocused) ComposeColor(0xFFFFD700).copy(alpha = 0.2f) else contentColor.copy(alpha = 0.1f),
+        shape = RoundedCornerShape(999.dp),
+        color = if (isFocused) p.accent.copy(alpha = 0.14f) else p.surface.copy(alpha = 0.7f),
         border = BorderStroke(
-            if (isFocused) 3.dp else 0.5.dp, 
-            if (isFocused) ComposeColor(0xFFFFD700) else contentColor.copy(alpha = 0.3f)
+            if (isFocused) 2.dp else 1.dp,
+            if (isFocused) p.accent else p.hairline
         ),
-        tonalElevation = if (isFocused) 16.dp else 8.dp
+        tonalElevation = 0.dp
     ) {
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(horizontal = 36.dp),
+                .padding(horizontal = 28.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "About Us",
-                color = if (isFocused) ComposeColor(0xFFFFD700) else contentColor.copy(alpha = 0.7f),
-                fontSize = 15.sp,
+                color = if (isFocused) p.accent else p.secondary,
+                fontSize = 14.sp,
                 fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium
             )
         }
@@ -646,12 +653,12 @@ fun VersionText() {
             && (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
     
     val isDark = if (isTabletLandscape) true else isSystemInDarkTheme()
-    val contentColor = if (isDark) ComposeColor.White else ComposeColor.Black
+    val p = HoneyBead.of(isDark)
     Text(
         text = "Embysic  ${BuildConfig.VERSION_NAME}",
-        color = contentColor.copy(alpha = 0.3f),
+        color = p.tertiary,
         fontSize = 12.sp,
-        fontWeight = FontWeight.Light
+        fontWeight = FontWeight.Normal
     )
 }
 
@@ -668,7 +675,8 @@ fun LoginInput(
             && (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
     
     val isDark = if (isTabletLandscape) true else isSystemInDarkTheme()
-    val contentColor = if (isDark) ComposeColor.White else ComposeColor.Black
+    val p = HoneyBead.of(isDark)
+    val contentColor = p.ink
 
     TextField(
         value = value,
@@ -682,7 +690,7 @@ fun LoginInput(
         placeholder = { 
             Text(
                 placeholder, 
-                color = contentColor.copy(alpha = 0.35f),
+                color = p.tertiary,
                 fontSize = 16.sp
             ) 
         },

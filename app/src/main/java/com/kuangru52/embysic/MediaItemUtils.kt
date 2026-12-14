@@ -81,8 +81,53 @@ object MediaItemUtils {
         return name
     }
 
-    // 整个 App 会话期间的源码播放开关，冷启动自动重置为 false
-    var isForceDirectMode = false
+    // 整个 App 会话期间的源码播放开关，冷启动时从 prefs 读取（默认源码直连，进度条才能精确 seek）
+    var isForceDirectMode = true
+
+    /**
+     * 源码直连失败（比如 APE 这种 ExoPlayer 解不了的容器）时的兜底：
+     * 用同一首歌的信息重建一个转码 MediaItem，让服务端现转 an AAC 流。
+     */
+    fun transcodeFallback(context: Context, item: MediaItem): MediaItem? {
+        val extras = item.mediaMetadata.extras ?: return null
+        if (extras.getBoolean("is_transcoding", false)) return null
+        val itemId = extras.getString("item_id") ?: return null
+        val mediaSourceId = extras.getString("media_source_id") ?: itemId
+        val sessionId = extras.getString("play_session_id")
+            ?: UUID.randomUUID().toString().replace("-", "")
+
+        val prefs = context.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE)
+        val server = prefs.getString("server_url", "") ?: return null
+        val token = prefs.getString("access_token", "") ?: return null
+        if (server.isBlank() || token.isBlank()) return null
+
+        val baseUrl = if (server.endsWith("/")) server else "$server/"
+        val url = "${baseUrl}emby/Audio/$itemId/stream?api_key=$token" +
+                "&DeviceId=${getDeviceId(context)}" +
+                "&MediaSourceId=$mediaSourceId" +
+                "&PlaySessionId=$sessionId" +
+                "&MaxStreamingBitrate=256000" +
+                "&AudioBitrate=256000" +
+                "&AudioCodec=aac" +
+                "&Container=aac" +
+                "&Static=false" +
+                "&EnableDirectPlay=false" +
+                "&EnableDirectStream=false"
+
+        val newExtras = Bundle(extras).apply {
+            putString("play_session_id", sessionId)
+            putString("codec", "AAC")
+            putInt("bitrate", 256000)
+            putBoolean("is_transcoding", true)
+            putLong("real_start_ms", 0L)
+        }
+
+        return item.buildUpon()
+            .setUri(url.toUri())
+            .setMimeType(null)
+            .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(newExtras).build())
+            .build()
+    }
 
     @Suppress("UNUSED_PARAMETER")
     @OptIn(UnstableApi::class)
@@ -124,14 +169,7 @@ object MediaItemUtils {
         val streamUrl = if (song.IsFolder) "" else finalUrl
 
         val durationMs = if (endMs > startMs) (endMs - startMs) else ((song.RunTimeTicks ?: 0L) / 10000)
-        val hasPrimary = song.ImageTags?.containsKey("Primary") == true
-        val imageId = when {
-            hasPrimary -> song.Id
-            !song.AlbumId.isNullOrEmpty() -> song.AlbumId
-            !song.ParentId.isNullOrEmpty() -> song.ParentId
-            else -> song.Id
-        }
-        val artworkUrl = "${serverUrl.trimEnd('/')}/emby/Items/$imageId/Images/Primary?MaxWidth=600&api_key=$accessToken"
+        val artworkUrl = song.primaryImageUrl(serverUrl, accessToken, 600)
 
         val source = song.MediaSources?.firstOrNull()
         val mimeType: String? = if (forceDirect) {
@@ -162,28 +200,28 @@ object MediaItemUtils {
             putInt("bitrate", bitrate)
             putBoolean("is_transcoding", !forceDirect)
             putBoolean("is_favorite", song.UserData?.IsFavorite ?: false)
-            putBoolean("has_primary_image", song.ImageTags?.containsKey("Primary") == true)
+            putBoolean("has_primary_image", artworkUrl != null)
             putBoolean("has_lyrics", song.HasLyrics == true)
             putLong("real_start_ms", startMs)
             putString("parent_id", song.ParentId ?: song.AlbumId)
             
             val artistId = song.ArtistItems?.firstOrNull()?.Id ?: song.AlbumArtists?.firstOrNull()?.Id
             putString("artist_id", artistId)
-            putString("image_url", artworkUrl)
+            putString("image_url", artworkUrl ?: "")
         }
 
         val metadataBuilder = existingMetadata?.buildUpon() ?: MediaMetadata.Builder()
-        val metadata = metadataBuilder
+        metadataBuilder
             .setTitle(song.Name)
             .setDisplayTitle(song.Name)
             .setArtist(song.Artists?.joinToString(", ") ?: "未知艺术家")
             .setAlbumTitle(song.Album)
             .setAlbumArtist(song.AlbumArtists?.firstOrNull()?.Name ?: song.Artists?.firstOrNull())
-            .setArtworkUri(artworkUrl.toUri())
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .setIsPlayable(true)
             .setExtras(extras)
-            .build()
+        artworkUrl?.let { metadataBuilder.setArtworkUri(it.toUri()) }
+        val metadata = metadataBuilder.build()
 
         val builder = MediaItem.Builder()
             .setUri(streamUrl.toUri())

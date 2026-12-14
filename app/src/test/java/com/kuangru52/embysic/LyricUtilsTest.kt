@@ -7,8 +7,10 @@ class LyricUtilsTest {
 
     @Test
     fun testCleanString() {
-        assertEquals("songtitle", LyricUtils.cleanString("Song Title (Live)"))
-        assertEquals("songtitle", LyricUtils.cleanString("Song Title [Remix]"))
+        // cleanString is a raw normaliser (strip punctuation/space); suffix stripping is
+        // getMainName()'s job, so the brackets survive here.
+        assertEquals("songtitlelive", LyricUtils.cleanString("Song Title (Live)"))
+        assertEquals("songtitleremix", LyricUtils.cleanString("Song Title [Remix]"))
         assertEquals("你好123", LyricUtils.cleanString("你好! 123..."))
         assertEquals("featartist", LyricUtils.cleanString("Feat. Artist"))
     }
@@ -24,7 +26,7 @@ class LyricUtilsTest {
             NeteaseSearchSong(2, "Other", listOf(NeteaseArtist(1, "Artist", null)), null, 200000L)
         )
 
-        val match = LyricUtils.findBestMatch(songs, targetTitle, targetArtist, targetDuration)
+        val match = LyricUtils.findBestMatch(songs, targetTitle, targetArtist, null, targetDuration)
         assertEquals(1L, match?.id)
     }
 
@@ -39,7 +41,7 @@ class LyricUtilsTest {
             NeteaseSearchSong(2, "Song Name", listOf(NeteaseArtist(1, "Artist", null)), null, 195000L) // Closer to original but duration off
         )
 
-        val match = LyricUtils.findBestMatch(songs, targetTitle, targetArtist, targetDuration)
+        val match = LyricUtils.findBestMatch(songs, targetTitle, targetArtist, null, targetDuration)
         // Song 2 should be preferred because Song 1 is "Live" while target is not.
         assertEquals(2L, match?.id)
     }
@@ -55,7 +57,7 @@ class LyricUtilsTest {
             NeteaseSearchSong(2, "Song", listOf(NeteaseArtist(1, "Artist", null)), null, 205000L)  // 5s diff = 50 penalty
         )
 
-        val match = LyricUtils.findBestMatch(songs, targetTitle, targetArtist, targetDuration)
+        val match = LyricUtils.findBestMatch(songs, targetTitle, targetArtist, null, targetDuration)
         assertEquals(2L, match?.id)
     }
 
@@ -71,7 +73,7 @@ class LyricUtilsTest {
             NeteaseSearchSong(2, "Song Title (Live)", listOf(NeteaseArtist(1, "Famous Artist", null)), null, 180000L)
         )
 
-        val match = LyricUtils.findBestMatch(songs, targetTitle, targetArtist, targetDuration)
+        val match = LyricUtils.findBestMatch(songs, targetTitle, targetArtist, null, targetDuration)
         assertEquals(1L, match?.id)
     }
 }

@@ -12,12 +12,20 @@
     <string name="nav_favorite">收藏</string>
     <string name="nav_library">曲库</string>
     <string name="nav_search">搜索</string>
+    <string name="nav_mine">我的</string>
+    <string name="search_change_accent">主题色</string>
+    <string name="search_random_picks">随机推荐</string>
+    <string name="search_latest_music">最新音乐</string>
 
     <!-- 播放器 -->
     <string name="not_playing">未在播放</string>
     <string name="song_title">歌曲名</string>
     <string name="artist_name">歌手名</string>
     <string name="search_hint">搜索歌曲、歌手或专辑...</string>
+
+    <!-- 文件夹 -->
+    <string name="folder_count_songs">%1$d 首</string>
+    <string name="folder_count_folders">%1$d 个文件夹</string>
 
     <!-- 状态与消息 -->
     <string name="loading_lyrics">正在加载歌词…</string>
@@ -49,6 +57,7 @@
     <string name="repeat_all">列表循环</string>
     <string name="repeat_one">单曲循环</string>
     <string name="shuffle">随机播放</string>
+    <string name="shuffle_off">关闭随机</string>
     <string name="repeat_off">顺序播放</string>
     <string name="queue_cleared_playing">已清空队列并播放：％1$s</string>
 

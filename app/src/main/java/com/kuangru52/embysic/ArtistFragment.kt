@@ -42,32 +42,51 @@ class ArtistFragment : Fragment() {
         val ctx = requireContext()
         val composeView = ComposeView(ctx)
         composeView.setContent {
-            AndroidView(
-                factory = { context ->
-                    val root = FrameLayout(context)
-                    val rv = RecyclerView(context).apply {
-                        id = R.id.rvArtists
-                        val p = (8 * context.resources.displayMetrics.density).toInt()
-                        setPadding(p, p, p, p)
-                        clipToPadding = false
-                    }
-                    val pb = ProgressBar(context).apply {
-                        id = R.id.pbArtists
-                        visibility = View.GONE
-                    }
-                    root.addView(rv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-                    root.addView(pb, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER))
-                    
-                    recyclerView = rv
-                    progressBar = pb
-                    setupRecyclerView()
-                    loadPrefs()
-                    initApiService()
-                    loadArtists()
-                    root
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val homeActivity = androidx.compose.runtime.remember(context) { context.findHomeActivity() }
+            val isDark = homeActivity?.isAppDark() ?: false
+
+            androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
+                HoneyGlowBackdrop(isDark = isDark, modifier = Modifier.fillMaxSize())
+
+                AndroidView(
+                    factory = { context ->
+                        val root = FrameLayout(context)
+                        val density = context.resources.displayMetrics.density
+                        val side = (8 * density).toInt()
+                        val headerPx = (HoneyBead.headerHeight.value * density).toInt()
+                        val bottomPx = (170 * density).toInt()
+                        val rv = RecyclerView(context).apply {
+                            id = R.id.rvArtists
+                            setPadding(side, headerPx, side, bottomPx)
+                            clipToPadding = false
+                        }
+                        val pb = ProgressBar(context).apply {
+                            id = R.id.pbArtists
+                            visibility = View.GONE
+                        }
+                        root.addView(rv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                        root.addView(pb, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER))
+
+                        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+                            val systemBars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                            rv.setPadding(side, systemBars.top + headerPx, side, bottomPx)
+                            insets
+                        }
+
+                        recyclerView = rv
+                        progressBar = pb
+                        setupRecyclerView()
+                        loadPrefs()
+                        initApiService()
+                        loadArtists()
+                        root
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                HoneyScreenHeader(title = "歌手", isDark = isDark)
+            }
         }
         return composeView
     }

@@ -1,44 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- ============================================================
+         Honey Bead design system colours (light).
+         Mirrors app/src/main/java/com/kuangru52/embysic/HoneyBeadTokens.kt
+         and DESIGN.md. Keep both in sync.
+         ============================================================ -->
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 
-    <!-- Warm Color Palette -->
-    <color name="primary_light">#A53B00</color>
-    <color name="on_primary_light">#FFFFFF</color>
-    <color name="primary_container_light">#FFDBCF</color>
-    <color name="on_primary_container_light">#350E00</color>
+    <color name="honey_canvas">#FFF7F7F5</color>
+    <color name="honey_surface">#FFFFFFFF</color>
+    <color name="honey">#FFFFC83A</color>
+    <color name="honey_deep">#FFFFB81F</color>
+    <color name="honey_soft">#FFFFE08C</color>
+    <color name="honey_cream">#FFFFF4D6</color>
+    <color name="honey_tile">#FFEEEDEA</color>
+    <color name="honey_hairline">#FFE4E2DC</color>
+    <color name="honey_ink">#FF141414</color>
+    <color name="honey_text">#FF2B2A28</color>
+    <color name="honey_secondary">#FF77746D</color>
+    <color name="honey_tertiary">#FFA9A69F</color>
+    <color name="honey_ember">#FFF0541E</color>
+    <color name="honey_stripe_green">#FF1FA33B</color>
+    <color name="honey_stripe_cyan">#FF4FE3E8</color>
+    <color name="honey_stripe_blue">#FF2F7BF0</color>
+    <color name="honey_stripe_violet">#FF7B3FD1</color>
+    <color name="honey_stripe_pink">#FFF56FD0</color>
+    <color name="honey_art_navy">#FF1D2440</color>
+    <color name="honey_art_plum">#FF5B4BD6</color>
 
-    <color name="secondary_light">#77574D</color>
-    <color name="on_secondary_light">#FFFFFF</color>
-    <color name="secondary_container_light">#FFDBCF</color>
-    <color name="on_secondary_container_light">#2C160E</color>
+    <!-- Legacy Material names kept as aliases so existing references stay valid -->
+    <color name="primary_light">#FFFFB81F</color>
+    <color name="on_primary_light">#FF141414</color>
+    <color name="primary_container_light">#FFFFF4D6</color>
+    <color name="on_primary_container_light">#FF2B2A28</color>
 
-    <color name="background_light">#FFF8F6</color>
-    <color name="on_background_light">#231A17</color>
-    <color name="surface_light">#FFF8F6</color>
-    <color name="on_surface_light">#231A17</color>
+    <color name="secondary_light">#FF77746D</color>
+    <color name="on_secondary_light">#FFFFFFFF</color>
+    <color name="secondary_container_light">#FFEEEDEA</color>
+    <color name="on_secondary_container_light">#FF2B2A28</color>
 
-    <color name="primary_dark">#FFB59A</color>
-    <color name="on_primary_dark">#591D00</color>
-    <color name="primary_container_dark">#7E2C00</color>
-    <color name="on_primary_container_dark">#FFDBCF</color>
+    <color name="background_light">#FFF7F7F5</color>
+    <color name="on_background_light">#FF2B2A28</color>
+    <color name="surface_light">#FFFFFFFF</color>
+    <color name="on_surface_light">#FF2B2A28</color>
 
-    <color name="secondary_dark">#E7BDB1</color>
-    <color name="on_secondary_dark">#442A22</color>
-    <color name="secondary_container_dark">#5D4037</color>
-    <color name="on_secondary_container_dark">#FFDBCF</color>
+    <color name="primary_dark">#FFE0A51F</color>
+    <color name="on_primary_dark">#FF141310</color>
+    <color name="primary_container_dark">#FF4A3A12</color>
+    <color name="on_primary_container_dark">#FFF6F4EE</color>
 
-    <color name="background_dark">#1A110F</color>
-    <color name="on_background_dark">#F1DFDA</color>
-    <color name="surface_dark">#1A110F</color>
-    <color name="on_surface_dark">#F1DFDA</color>
+    <color name="secondary_dark">#FFA09C92</color>
+    <color name="on_secondary_dark">#FF141310</color>
+    <color name="secondary_container_dark">#FF2A2823</color>
+    <color name="on_secondary_container_dark">#FFF6F4EE</color>
+
+    <color name="background_dark">#FF141310</color>
+    <color name="on_background_dark">#FFE4E1D9</color>
+    <color name="surface_dark">#FF211F1A</color>
+    <color name="on_surface_dark">#FFE4E1D9</color>
 
     <!-- 最近/收藏页深色模式背景 -->
-    <color name="recent_bg_dark">#121212</color>
+    <color name="recent_bg_dark">#FF141310</color>
 
-    <!-- 对话框背景颜色 -->
-    <!-- 液态玻璃专用：浅色模式下提高不透明度以增强文字对比度 (45% White) -->
-    <color name="dialog_bg">#73FFFFFF</color>
-    <color name="dialog_stroke">#1A000000</color>
+    <!-- 对话框背景颜色（Honey Bead：白色 surface 92%） -->
+    <color name="dialog_bg">#EBFFFFFF</color>
+    <color name="dialog_stroke">#FFE4E2DC</color>
 </resources>

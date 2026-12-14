@@ -92,102 +92,56 @@ fun ArtistItemRow(
     val homeActivity = remember(context) { context.findHomeActivity() }
     val isDark = if (isTabletLandscape) true else (homeActivity?.isAppDark() ?: androidx.compose.foundation.isSystemInDarkTheme())
 
-    val activeBackdrop = backdrop ?: homeActivity?.wallpaperBackdrop ?: homeActivity?.homeBackdrop
+    val p = HoneyBead.of(isDark)
 
-    val cardCornerRadius = 12f
-    val searchBlurRadius = homeActivity?.searchBlurRadius ?: 18f
-    val searchRefractionAmount = homeActivity?.searchRefractionAmount ?: -60f
-    val searchRefractionHeight = homeActivity?.searchRefractionHeight ?: 12f
-    val searchBleedAmount = homeActivity?.searchBleedAmount ?: 10f
-    val searchBleedOpacity = homeActivity?.searchBleedOpacity ?: 0.3f
-    val searchChromaMultiplier = homeActivity?.searchChromaMultiplier ?: 1.5f
-    val searchContrast = homeActivity?.searchContrast ?: 0.15f
-    val searchWhitePoint = homeActivity?.searchWhitePoint ?: 0.20f
-
-    val glassBgColor = if (isDark) Color(0x281E293B) else Color(0x33FFFFFF)
-    val textColor = if (isDark) Color.White else Color(0xFF1E1E2C)
-
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(cardCornerRadius.dp))
-            .then(
-                if (activeBackdrop != null) {
-                    Modifier.drawBackdrop(
-                        backdrop = activeBackdrop,
-                        shape = { RoundedCornerShape(cardCornerRadius.dp) },
-                        effects = {
-                            listOf(
-                                vibrancy(),
-                                blur(radius = searchBlurRadius),
-                                lens(
-                                    refractionAmount = kotlin.math.abs(searchRefractionAmount),
-                                    refractionHeight = searchRefractionHeight.coerceAtMost(cardCornerRadius),
-                                ),
-                            )
-                        },
-                    )
-                } else {
-                    Modifier.background(glassBgColor, RoundedCornerShape(cardCornerRadius.dp))
-                }
-            )
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick),
     ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            if ((size.width <= 1f) || (size.height <= 1f)) return@Canvas
-
-            val strokeWidthPx = (1.2f + (searchWhitePoint * 0.8f)).dp.toPx()
-            val cornerPx = cardCornerRadius.dp.toPx()
-            val corner = CornerRadius(cornerPx, cornerPx)
-
-
-
-            if ((searchBleedAmount > 0.1f) && (searchBleedOpacity > 0.01f)) {
-                val bleedAlpha = (searchBleedOpacity * 0.35f).coerceIn(0.02f, 0.5f)
-                val bleedColor = if (isDark) Color(0xFF38BDF8).copy(alpha = bleedAlpha) else Color.White.copy(alpha = bleedAlpha)
-                drawRoundRect(
-                    color = bleedColor,
-                    cornerRadius = corner,
-                )
-            }
-
-            val rimAlpha = (0.25f + (searchChromaMultiplier * 0.1f) + (searchContrast * 0.15f)).coerceIn(0.15f, 0.95f)
-            val rimColor = if (isDark) Color.White.copy(alpha = rimAlpha) else Color.Gray.copy(alpha = rimAlpha)
-
-            drawRoundRect(
-                color = rimColor,
-                cornerRadius = corner,
-                style = Stroke(width = strokeWidthPx),
-            )
-        }
-
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = HoneyBead.margin)
+                .height(68.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             AsyncImage(
                 model = imageUrl,
                 contentDescription = null,
                 modifier = Modifier
-                    .size(60.dp)
+                    .size(52.dp)
                     .clip(CircleShape),
                 contentScale = ContentScale.Crop,
                 placeholder = painterResource(id = R.drawable.logo),
-                error = painterResource(id = R.drawable.logo)
+                error = painterResource(id = R.drawable.logo),
             )
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
             Text(
                 text = item.Name,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = textColor,
-                modifier = Modifier.weight(1f)
+                style = HoneyBead.rowTitle,
+                color = p.text,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+
+            val count = item.RecursiveItemCount ?: item.ChildCount
+            if (count != null && count > 0) {
+                Text(
+                    text = "$count 首",
+                    style = HoneyBead.meta,
+                    color = p.tertiary,
+                )
+            }
         }
+
+        HoneyHairline(
+            isDark = isDark,
+            modifier = Modifier.padding(start = HoneyBead.margin + 66.dp, end = HoneyBead.margin),
+        )
     }
 }
 

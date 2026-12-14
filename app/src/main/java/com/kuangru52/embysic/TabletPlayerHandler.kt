@@ -295,21 +295,21 @@ class TabletPlayerHandler(
         seekBar?.thumbTintList = android.content.res.ColorStateList.valueOf(textColorPrimary)
         
         val mediaId = item.mediaId
-        val itemId = mediaId.split("_").first()
+        val itemId = mediaId.substringBefore('_')
         
         val prefs = activity.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE)
         val serverUrl = prefs.getString("server_url", "")?.trimEnd('/') ?: ""
         val accessToken = prefs.getString("access_token", "") ?: ""
         
-        // 显式构造 Emby 图片请求 URL
-        val imageUrl = "$serverUrl/emby/Items/$itemId/Images/Primary?MaxWidth=800"
+        // 显式构造 Emby 图片请求 URL（图片接口需要鉴权，api_key 也要带上）
+        val imageUrl = "$serverUrl/emby/Items/$itemId/Images/Primary?MaxWidth=800&api_key=$accessToken"
 
-        // 加载封面，强制携带认证 Header
+        // 加载封面，额外带上认证 Header 兜底
         ivAlbumArt?.load(imageUrl) {
             crossfade(600)
             placeholder(R.drawable.disk)
             error(R.drawable.disk)
-            addHeader("Authorization", "MediaBrowser Token=\"$accessToken\"")
+            addHeader("X-Emby-Authorization", "MediaBrowser Token=\"$accessToken\"")
         }
         
         // 只有在明确没有其他可用图片时，再尝试同步网易云
@@ -319,14 +319,14 @@ class TabletPlayerHandler(
         updateAudioQuality(item)
         
         // 加载歌词
-        val cached = LyricUtils.lyricsCache[mediaId] ?: run {
+        val cached = LyricUtils.lyricsCache[itemId] ?: run {
             val lyricPrefs = activity.getSharedPreferences("lyrics_disk_cache", Context.MODE_PRIVATE)
-            val cachedJson = lyricPrefs.getString(mediaId, null)
+            val cachedJson = lyricPrefs.getString(itemId, null)
             if (cachedJson != null) {
                 try {
                     val type = object : com.google.gson.reflect.TypeToken<List<LrcLine>>() {}.type
                     val diskLines: List<LrcLine> = com.google.gson.Gson().fromJson(cachedJson, type)
-                    LyricUtils.lyricsCache[mediaId] = diskLines
+                    LyricUtils.lyricsCache[itemId] = diskLines
                     diskLines
                 } catch (_: Exception) { null }
             } else null
@@ -340,62 +340,50 @@ class TabletPlayerHandler(
     }
 
     private fun fetchEmbyLyricsThenFallback(item: MediaItem) {
-        val mediaId = item.mediaId
-        val itemId = mediaId.split("_").first()
+        val itemId = item.mediaId.substringBefore('_')
         val metadata = item.mediaMetadata
-        
-        val service = RetrofitClient.getEmbyApiService(activity) ?: return
-        val prefs = activity.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE)
-        val accessToken = prefs.getString("access_token", "") ?: ""
-        val authHeader = "MediaBrowser Token=\"$accessToken\""
 
         activity.lifecycleScope.launch {
-            try {
-                // 优先精准调用 Emby 官方歌词接口 (GET /emby/Items/{itemId}/Lyrics)
-                val response = service.getLyrics(itemId, authHeader)
-                val rawLines = response.Lines ?: response.Lyrics ?: response.LyricLines
-                @Suppress("UNCHECKED_CAST")
-                val actualLines = rawLines as? List<LyricLine>
-                if (!actualLines.isNullOrEmpty()) {
-                    val title = metadata.title?.toString() ?: "未知曲名"
-                    val artist = metadata.artist?.toString() ?: "未知歌手"
-                    val headerLines = listOf(LrcLine(-1, title), LrcLine(-1, artist))
-                    val lyrics = actualLines.asSequence().map { 
-                        LrcLine(it.StartTicks?.let { t -> t / 10000 } ?: it.Start?.let { t -> (t * 1000).toLong() } ?: 0L, it.Text ?: "") 
-                    }.filter { it.text.isNotBlank() }.sortedBy { it.timeMs }.toList()
-                    
-                    val finalLines = headerLines + lyrics
-                    LyricUtils.lyricsCache[mediaId] = finalLines
-                    activity.getSharedPreferences("lyrics_disk_cache", Context.MODE_PRIVATE).edit {
-                        putString(mediaId, com.google.gson.Gson().toJson(finalLines))
-                    }
-                    if (controller.currentMediaItem?.mediaId == mediaId) {
-                        lyricsAdapter?.lines = finalLines
-                    }
-                    return@launch
-                }
-            } catch (_: Exception) {}
+            // 1. 优先用 Emby 内置歌词（歌词以字幕流形式存在，走 Subtitles/{index}/Stream.js）
+            val embyLines = EmbyLyrics.fetch(
+                context = activity,
+                itemId = itemId,
+                mediaSourceId = metadata.extras?.getString("media_source_id"),
+                title = metadata.title?.toString(),
+                artist = metadata.artist?.toString(),
+            )
 
-            // 若 Emby 服务端无内置歌词，降级抓取网易云歌词
+            if (embyLines.isNotEmpty()) {
+                LyricUtils.lyricsCache[itemId] = embyLines
+                activity.getSharedPreferences("lyrics_disk_cache", Context.MODE_PRIVATE).edit {
+                    putString(itemId, com.google.gson.Gson().toJson(embyLines))
+                }
+                if (controller.currentMediaItem?.mediaId?.substringBefore('_') == itemId) {
+                    lyricsAdapter?.lines = embyLines
+                }
+                return@launch
+            }
+
+            // 2. 服务端无内置歌词时降级到网易云
             syncNeteaseData(item)
         }
     }
 
     private fun syncNeteaseData(item: MediaItem) {
-        val mediaId = item.mediaId
+        val baseId = item.mediaId.substringBefore('_')
         val metadata = item.mediaMetadata
         val durationMs = controller.duration.let { if (it > 0) it else metadata.extras?.getLong("duration_ms") ?: 0L }
         
         activity.lifecycleScope.launch {
             LyricUtils.fetchNeteaseMetadata(
                 context = activity,
-                itemId = mediaId,
+                itemId = baseId,
                 title = metadata.title?.toString(),
                 artist = metadata.artist?.toString(),
                 album = metadata.albumTitle?.toString(),
                 durationMs = durationMs,
                 onCoverReady = { source ->
-                    if (controller.currentMediaItem?.mediaId == mediaId) {
+                    if (controller.currentMediaItem?.mediaId?.substringBefore('_') == baseId) {
                         ivAlbumArt?.load(source) {
                             crossfade(600)
                             placeholder(R.drawable.disk)
@@ -404,7 +392,7 @@ class TabletPlayerHandler(
                     }
                 },
                 onLyricsReady = { lines ->
-                    if (controller.currentMediaItem?.mediaId == mediaId) {
+                    if (controller.currentMediaItem?.mediaId?.substringBefore('_') == baseId) {
                         lyricsAdapter?.lines = lines
                     }
                 },
@@ -428,7 +416,13 @@ class TabletPlayerHandler(
         val qualityText = if (!isTranscoding) "⚠️ 源码播放 $codec ${bitrate}kbps" else "正在转码 $codec ${bitrate}kbps"
         tvAudioQuality?.apply {
             text = qualityText
-            setTextColor(if (!isTranscoding) (if (isDark) Color.YELLOW else 0xFFF57C00.toInt()) else (if (isDark) 0x99FFFFFF.toInt() else 0x99000000.toInt()))
+            setTextColor(
+                if (!isTranscoding) {
+                    if (isDark) 0xFFFF6A35.toInt() else 0xFFF0541E.toInt()   // Honey Bead ember
+                } else {
+                    if (isDark) 0xFFA09C92.toInt() else 0xFF77746D.toInt()   // Honey Bead secondary
+                },
+            )
             visibility = View.VISIBLE
         }
     }
@@ -616,7 +610,15 @@ class TabletPlayerHandler(
 
     private fun updateFavoriteIcon(isFavorite: Boolean) {
         btnMore?.setImageResource(if (isFavorite) R.drawable.ic_heart else R.drawable.ic_heart_border)
-        btnMore?.imageTintList = android.content.res.ColorStateList.valueOf(if (isFavorite) Color.RED else (if ((activity as? HomeActivity)?.isDarkForce() == true) Color.WHITE else Color.BLACK))
+        btnMore?.imageTintList = android.content.res.ColorStateList.valueOf(
+            if (isFavorite) {
+                0xFFF0541E.toInt()   // Honey Bead ember
+            } else if ((activity as? HomeActivity)?.isDarkForce() == true) {
+                0xFFA9A69F.toInt()
+            } else {
+                0xFFA9A69F.toInt()
+            },
+        )
     }
 
     private fun toggleFavorite() {

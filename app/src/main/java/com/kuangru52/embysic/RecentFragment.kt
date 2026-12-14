@@ -1,5 +1,6 @@
 package com.kuangru52.embysic
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -12,10 +13,14 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kyant.backdrop.backdrops.layerBackdrop
 import androidx.core.graphics.drawable.toDrawable
@@ -68,6 +73,15 @@ class RecentFragment : Fragment() {
         }
 
     private var fragmentBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop? = null
+    // 删除确认弹窗挂在页面 Compose 树里，好让液态玻璃能采样到页面本身
+    private val confirmRequest = androidx.compose.runtime.mutableStateOf<ConfirmRequest?>(null)
+
+    // 列表滚动联动页头收缩
+    private val headerCollapse = CollapsingHeaderState()
+
+    // 列表容器与状态栏高度：页头收缩要直接改这个容器的顶部留白
+    private var listContainer: android.view.View? = null
+    private var statusTopInsetPx = 0
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val composeView = ComposeView(requireContext())
@@ -82,8 +96,16 @@ class RecentFragment : Fragment() {
                 homeActivity?.homeBackdrop = recentBackdrop
             }
 
+            // 整页内容录进同一个 backdrop 层，供底部迷你播放条的液态玻璃取景
+            // 外层 Box 不录：删除弹窗要放在录制层外面，否则玻璃会采到自己
             Box(modifier = Modifier.fillMaxSize()) {
-                // 1. 全屏壁纸底层：单独挂载 layerBackdrop(recentBackdrop)！
+            Box(modifier = Modifier.fillMaxSize().layerBackdrop(recentBackdrop)) {
+                val fgIsDark = homeActivity?.isAppDark() ?: false
+
+                // 0. Honey Bead 底色光晕（无壁纸模式下作为页面底）
+                HoneyGlowBackdrop(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
+
+                // 1. 全屏壁纸底层（无壁纸模式下 GONE）
                 AndroidView(
                     factory = { ctx ->
                         ImageView(ctx).apply {
@@ -97,10 +119,11 @@ class RecentFragment : Fragment() {
                             syncBackground()
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .layerBackdrop(recentBackdrop),
+                    modifier = Modifier.fillMaxSize(),
                 )
+
+                // 1.5 Honey Bead 顶部光洗：压在壁纸之上，让页头始终是蜂蜜色
+                HoneyGlowWash(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
 
                 // 2. 前景 Interaction 层：RecyclerView 列表与 ProgressBar
                 AndroidView(
@@ -134,10 +157,14 @@ class RecentFragment : Fragment() {
                         contentContainer.addView(rv)
                         contentContainer.addView(pb)
                         root.addView(contentContainer)
+                        listContainer = contentContainer
 
                         ViewCompat.setOnApplyWindowInsetsListener(contentContainer) { v, insets ->
                             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-                            v.setPadding(0, systemBars.top, 0, 0)
+                            statusTopInsetPx = systemBars.top
+                            // 标题 83：搜索胶囊已撤，只在页头留一个搜索键
+                            val headerPx = (HoneyBead.headerHeight.value * ctx.resources.displayMetrics.density).toInt()
+                            v.setPadding(0, systemBars.top + headerPx, 0, 0)
                             insets
                         }
 
@@ -153,6 +180,39 @@ class RecentFragment : Fragment() {
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
+
+                // 3. Honey Bead 头部：墨环即搜索键
+                val headerCollapseAnim = androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = headerCollapse.fraction,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.88f,
+                        stiffness = 480f,
+                    ),
+                    label = "headerCollapse",
+                )
+                // 页头收缩时把列表容器顶部留白真的压矮（66dp → 44dp），顶部空白变小
+                val collapseValue = headerCollapseAnim.value
+                androidx.compose.runtime.SideEffect {
+                    listContainer?.applyCollapsingHeaderInset(statusTopInsetPx, collapseValue)
+                }
+                HoneyScreenHeader(
+                    title = "最近播放",
+                    isDark = fgIsDark,
+                    collapse = headerCollapseAnim.value,
+                    onRecordClick = {
+                        (activity as? HomeActivity)?.replaceFragment(SearchFragment(), "Search")
+                    },
+                )
+
+                // 4. 删除确认：液态玻璃弹窗，玻璃采样的是这一页自己
+            }
+
+            GlassConfirmDialog(
+                request = confirmRequest.value,
+                isDark = homeActivity?.isAppDark() ?: false,
+                backdrop = recentBackdrop,
+                onDismiss = { confirmRequest.value = null },
+            )
             }
         }
         return composeView
@@ -173,11 +233,8 @@ class RecentFragment : Fragment() {
 
         val homeActivity = activity as? HomeActivity
         if (WallpaperManager.getMode(requireContext()) == "none") {
-            val isDark = homeActivity?.isAppDark() ?: false
-            val noneColorInt = if (isDark) android.graphics.Color.rgb(18, 18, 24) else android.graphics.Color.rgb(248, 250, 252)
-            ivFragmentBackground.setImageDrawable(noneColorInt.toDrawable())
-            ivFragmentBackground.alpha = 1.0f
-            ivFragmentBackground.visibility = View.VISIBLE
+            // Honey Bead：无壁纸模式直接让底层的 HoneyGlowBackdrop 露出来
+            ivFragmentBackground.visibility = View.GONE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 ivFragmentBackground.setRenderEffect(null)
             }
@@ -241,6 +298,7 @@ class RecentFragment : Fragment() {
         )
         recyclerView.layoutManager = LinearLayoutManager(context)
         recyclerView.adapter = adapter
+        recyclerView.bindCollapsingHeader(headerCollapse)
     }
 
     private fun handleItemClick(item: EmbyItem) {
@@ -321,13 +379,10 @@ class RecentFragment : Fragment() {
     }
 
     private fun confirmDelete(item: EmbyItem) {
-        val ctx = context ?: return
-        androidx.appcompat.app.AlertDialog.Builder(ctx)
-            .setTitle("确认删除")
-            .setMessage("确定要从媒体库中永久删除 \"${item.Name}\" 吗？此操作不可恢复。")
-            .setPositiveButton("删除") { _, _ -> deleteItem(item) }
-            .setNegativeButton("取消", null)
-            .show()
+        confirmRequest.value = ConfirmRequest(
+            title = "确认删除",
+            message = "确定要从媒体库中永久删除 \"${item.Name}\" 吗？此操作不可恢复。",
+        ) { deleteItem(item) }
     }
 
     private fun deleteItem(item: EmbyItem) {

@@ -1,5 +1,6 @@
 package com.kuangru52.embysic
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -13,8 +14,12 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.stringResource
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,6 +50,13 @@ class FavoriteFragment : Fragment() {
 
     private lateinit var ivFragmentBackground: ImageView
     private lateinit var recyclerView: RecyclerView
+
+    // 列表滚动联动页头收缩
+    private val headerCollapse = CollapsingHeaderState()
+
+    // 列表容器与状态栏高度：页头收缩要直接改这个容器的顶部留白
+    private var listContainer: android.view.View? = null
+    private var statusTopInsetPx = 0
     private lateinit var progressBar: ProgressBar
     private lateinit var adapter: LibraryAdapter
     private var apiService: EmbyApiService? = null
@@ -74,8 +86,15 @@ class FavoriteFragment : Fragment() {
                 homeActivity?.homeBackdrop = favoriteBackdrop
             }
 
-            androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
-                // 1. 全屏壁纸底层：挂载 layerBackdrop(favoriteBackdrop) 抓取壁纸！
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier.fillMaxSize().layerBackdrop(favoriteBackdrop),
+            ) {
+                val fgIsDark = homeActivity?.isAppDark() ?: false
+
+                // 0. Honey Bead 底色光晕
+                HoneyGlowBackdrop(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
+
+                // 1. 全屏壁纸底层（无壁纸模式下 GONE）
                 androidx.compose.ui.viewinterop.AndroidView(
                     factory = { ctx ->
                         ImageView(ctx).apply {
@@ -89,10 +108,11 @@ class FavoriteFragment : Fragment() {
                             syncBackground()
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .layerBackdrop(favoriteBackdrop),
+                    modifier = Modifier.fillMaxSize(),
                 )
+
+                // 1.5 Honey Bead 顶部光洗
+                HoneyGlowWash(isDark = fgIsDark, modifier = Modifier.fillMaxSize())
 
                 // 2. 页面交互层 (RecyclerView + ProgressBar)
                 androidx.compose.ui.viewinterop.AndroidView(
@@ -128,10 +148,13 @@ class FavoriteFragment : Fragment() {
                         contentContainer.addView(rv)
                         contentContainer.addView(pb)
                         root.addView(contentContainer)
+                        listContainer = contentContainer
 
                         ViewCompat.setOnApplyWindowInsetsListener(contentContainer) { v, insets ->
                             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-                            v.setPadding(0, systemBars.top, 0, 0)
+                            statusTopInsetPx = systemBars.top
+                            val headerPx = (HoneyBead.headerHeight.value * ctx.resources.displayMetrics.density).toInt()
+                            v.setPadding(0, systemBars.top + headerPx, 0, 0)
                             insets
                         }
 
@@ -146,6 +169,29 @@ class FavoriteFragment : Fragment() {
                         root
                     },
                     modifier = Modifier.fillMaxSize(),
+                )
+
+                // 3. Honey Bead 头部：墨环即搜索键
+                val headerCollapseAnim = androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = headerCollapse.fraction,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.88f,
+                        stiffness = 480f,
+                    ),
+                    label = "headerCollapse",
+                )
+                // 页头收缩时把列表容器顶部留白真的压矮（66dp → 44dp），顶部空白变小
+                val collapseValue = headerCollapseAnim.value
+                androidx.compose.runtime.SideEffect {
+                    listContainer?.applyCollapsingHeaderInset(statusTopInsetPx, collapseValue)
+                }
+                HoneyScreenHeader(
+                    title = "我的收藏",
+                    isDark = fgIsDark,
+                    collapse = headerCollapseAnim.value,
+                    onRecordClick = {
+                        (activity as? HomeActivity)?.replaceFragment(SearchFragment(), "Search")
+                    },
                 )
             }
         }
@@ -167,11 +213,8 @@ class FavoriteFragment : Fragment() {
 
         val homeActivity = activity as? HomeActivity
         if (WallpaperManager.getMode(requireContext()) == "none") {
-            val isDark = homeActivity?.isAppDark() ?: false
-            val noneColorInt = if (isDark) android.graphics.Color.rgb(18, 18, 24) else android.graphics.Color.rgb(248, 250, 252)
-            ivFragmentBackground.setImageDrawable(noneColorInt.toDrawable())
-            ivFragmentBackground.alpha = 1.0f
-            ivFragmentBackground.visibility = View.VISIBLE
+            // Honey Bead：露出底层 HoneyGlowBackdrop
+            ivFragmentBackground.visibility = View.GONE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 ivFragmentBackground.setRenderEffect(null)
             }
@@ -236,6 +279,7 @@ class FavoriteFragment : Fragment() {
         )
         recyclerView.layoutManager = LinearLayoutManager(context)
         recyclerView.adapter = adapter
+        recyclerView.bindCollapsingHeader(headerCollapse)
     }
 
     private fun loadFavoriteItems() {
@@ -263,6 +307,7 @@ class FavoriteFragment : Fragment() {
                     includeItemTypes = "Audio",
                     recursive = true,
                     sortBy = "SortName",
+                    filters = "IsFavorite",
                     auth = authHeader,
                 )
                 val allItems = response?.Items ?: emptyList()

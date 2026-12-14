@@ -10,6 +10,18 @@ import retrofit2.http.Query
 import retrofit2.http.Streaming
 
 interface EmbyApiService {
+    companion object {
+        /**
+         * Fields that every list request needs.
+         * "HasLyrics" and "Filename" used to be in here; neither is a valid Emby ItemFields value
+         * (HasLyrics is Jellyfin-only, the correct spelling is FileName), so they were dropped.
+         */
+        const val DEFAULT_FIELDS =
+            "Path,ItemCounts,PrimaryImageAspectRatio,Artists,AlbumId,ImageTags,MediaSources," +
+                "RunTimeTicks,UserData,IndexNumber,ParentIndexNumber,FileName,SortName," +
+                "ChildCount,RecursiveItemCount,ParentId"
+    }
+
     @POST("emby/Users/AuthenticateByName")
     suspend fun authenticateByName(
         @Header("X-Emby-Authorization") auth: String,
@@ -28,15 +40,16 @@ interface EmbyApiService {
         @Query("SearchTerm") searchTerm: String? = null,
         @Query("IncludeItemTypes") includeItemTypes: String? = "Audio",
         @Query("Recursive") recursive: Boolean = true,
-        @Query("Fields") fields: String = "Path,ItemCounts,PrimaryImageAspectRatio,Artists,AlbumId,ImageTags,MediaSources,RunTimeTicks,UserData,IndexNumber,ParentIndexNumber,FileName,Filename,SortName,ChildCount,RecursiveItemCount,ParentId,HasLyrics",
+        @Query("Fields") fields: String = DEFAULT_FIELDS,
         @Header("X-Emby-Authorization") auth: String,
         @Query("StartIndex") startIndex: Int? = null,
         @Query("Limit") limit: Int? = null,
-        @Query("SortBy") sortBy: String? = "Random",
+        @Query("SortBy") sortBy: String? = "SortName",
         @Query("SortOrder") sortOrder: String? = null,
         @Query("MediaTypes") mediaTypes: String? = null,
         @Query("ParentId") parentId: String? = null,
-        @Query("Ids") ids: String? = null
+        @Query("Ids") ids: String? = null,
+        @Query("Filters") filters: String? = null
     ): EmbyItemsResponse
 
     @GET("emby/Search/Hints")
@@ -55,9 +68,11 @@ interface EmbyApiService {
         @Query("SearchTerm") searchTerm: String? = null,
         @Query("IncludeItemTypes") includeItemTypes: String? = null,
         @Query("Recursive") recursive: Boolean = true,
-        @Query("Fields") fields: String = "Path,ItemCounts,PrimaryImageAspectRatio,Artists,AlbumId,ImageTags,MediaSources,RunTimeTicks,UserData,IndexNumber,ParentIndexNumber,FileName,ParentId,HasLyrics",
+        @Query("Fields") fields: String = DEFAULT_FIELDS,
         @Header("X-Emby-Authorization") auth: String
     ): com.google.gson.JsonElement
+
+    /** Emby has no /Library/Browse route; kept only for the (unused) directory API surface. */
 
     @GET("emby/Library/Browse")
     suspend fun browseDirectory(
@@ -68,9 +83,10 @@ interface EmbyApiService {
     @GET("emby/Users/{userId}/Items/Latest")
     suspend fun getLatestItems(
         @Path("userId") userId: String,
-        @Query("IncludeItemTypes") includeItemTypes: String = "Audio",
+        @Query("IncludeItemTypes") includeItemTypes: String? = null,
         @Query("Limit") limit: Int = 20,
-        @Query("Fields") fields: String = "Path,ItemCounts,PrimaryImageAspectRatio,Artists,AlbumId,ImageTags,MediaSources,RunTimeTicks,UserData,IndexNumber,ParentIndexNumber,FileName,ParentId,HasLyrics",
+        @Query("Fields") fields: String = DEFAULT_FIELDS,
+        @Query("ParentId") parentId: String? = null,
         @Header("X-Emby-Authorization") auth: String
     ): List<EmbyItem>
 
@@ -82,7 +98,8 @@ interface EmbyApiService {
         @Query("IncludeItemTypes") includeItemTypes: String = "Audio",
         @Query("Limit") limit: Int = 20,
         @Query("Recursive") recursive: Boolean = true,
-        @Query("Fields") fields: String = "Path,ItemCounts,PrimaryImageAspectRatio,Artists,AlbumId,ImageTags,MediaSources,RunTimeTicks,UserData,IndexNumber,ParentIndexNumber,FileName,ParentId,HasLyrics",
+        @Query("Filters") filters: String = "IsPlayed",
+        @Query("Fields") fields: String = DEFAULT_FIELDS,
         @Header("X-Emby-Authorization") auth: String
     ): EmbyItemsResponse
 
@@ -125,19 +142,25 @@ interface EmbyApiService {
         @Header("X-Emby-Authorization") auth: String
     ): UserData
 
-    @GET("emby/Items/{itemId}/Lyrics")
-    suspend fun getLyrics(
+    /**
+     * Emby stores lyrics as a Subtitle media stream (Codec = lrc / text / srt ...).
+     * There is no `/Items/{id}/Lyrics` route on Emby, so the timed lyrics are served from the
+     * subtitle endpoint: it answers with `{ "TrackEvents": [ { "Text", "StartPositionTicks" } ] }`.
+     */
+    @GET("emby/Items/{itemId}/{mediaSourceId}/Subtitles/{index}/Stream.js")
+    suspend fun getLyricTrackEvents(
         @Path("itemId") itemId: String,
-        @Header("X-Emby-Authorization") auth: String,
-        @Query("api_key") apiKey: String? = null
-    ): LyricsResponse
+        @Path("mediaSourceId") mediaSourceId: String,
+        @Path("index") index: Int,
+        @Header("X-Emby-Authorization") auth: String
+    ): LyricTrackEventsResponse
 
     @GET("emby/Users/{userId}/Items/{itemId}")
     suspend fun getItem(
         @Path("userId") userId: String,
         @Path("itemId") itemId: String,
         @Header("X-Emby-Authorization") auth: String,
-        @Query("Fields") fields: String = "Path,ItemCounts,PrimaryImageAspectRatio,Artists,AlbumId,ImageTags,MediaSources,RunTimeTicks,UserData,IndexNumber,ParentIndexNumber,FileName,ParentId,HasLyrics,ArtistItems,AlbumArtists"
+        @Query("Fields") fields: String = "$DEFAULT_FIELDS,ArtistItems,AlbumArtists"
     ): EmbyItem
 
     @POST("emby/Users/{userId}/Items/{itemId}/UserData")
@@ -165,6 +188,12 @@ interface EmbyApiService {
         @Query("ImageRefreshMode") imageRefreshMode: String = "Default",
         @Query("ReplaceAllMetadata") replaceAllMetadata: Boolean = false,
         @Query("ReplaceAllImages") replaceAllImages: Boolean = false
+    )
+
+    /** Actually triggers a library scan; refreshing the root item does not. */
+    @POST("emby/Library/Refresh")
+    suspend fun refreshLibrary(
+        @Header("X-Emby-Authorization") auth: String
     )
 
     @GET("emby/Items")
@@ -205,16 +234,14 @@ data class PlaybackProgressInfo(
     val UserId: String? = null
 )
 
-data class LyricsResponse(
-    val Lines: List<LyricLine>? = null,
-    val Lyrics: com.google.gson.JsonElement? = null,
-    val LyricLines: List<LyricLine>? = null
+data class LyricTrackEventsResponse(
+    val TrackEvents: List<TrackEvent>? = null
 )
 
-data class LyricLine(
+data class TrackEvent(
     val Text: String? = null,
-    val Start: Double? = null,
-    val StartTicks: Long? = null
+    val StartPositionTicks: Long? = null,
+    val EndPositionTicks: Long? = null
 )
 
 data class PlaybackReportInfo(
@@ -236,8 +263,8 @@ data class UserData(
 )
 
 data class EmbyItemsResponse(
-    val Items: List<EmbyItem>,
-    val TotalRecordCount: Int
+    val Items: List<EmbyItem> = emptyList(),
+    val TotalRecordCount: Int = 0
 )
 
 data class SearchHintsResponse(
@@ -255,14 +282,18 @@ data class SearchHint(
 data class EmbyItem(
     val Id: String,
     val Name: String,
-    val Type: String,
-    val IsFolder: Boolean,
+    val Type: String = "",
+    val IsFolder: Boolean = false,
     val CollectionType: String? = null,
     val Artists: List<String>? = null,
     val Path: String? = null,
     val AlbumId: String? = null,
     val AlbumArtist: String? = null,
     val ImageTags: Map<String, String>? = null,
+    /** Set on folders/albums whose image is inherited from a child or parent item. */
+    val PrimaryImageItemId: String? = null,
+    val PrimaryImageTag: String? = null,
+    val AlbumPrimaryImageTag: String? = null,
     val MediaSources: List<MediaSource>? = null,
     val UserData: UserData? = null,
     val RunTimeTicks: Long? = null,
@@ -294,12 +325,18 @@ data class MediaSource(
 )
 
 data class MediaStream(
+    /** "Audio" / "Subtitle" / "EmbeddedImage" ... */
+    val Type: String? = null,
+    val Index: Int? = null,
+    val Title: String? = null,
     val Codec: String? = null,
     val DisplayTitle: String? = null,
     val BitRate: Int? = null,
     val SampleRate: Int? = null,
     val BitDepth: Int? = null,
-    val Channels: Int? = null
+    val Channels: Int? = null,
+    val IsTextSubtitleStream: Boolean? = null,
+    val IsExternal: Boolean? = null
 )
 
 data class AuthenticateRequest(

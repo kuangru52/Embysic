@@ -315,7 +315,7 @@ class FavoriteFragment : Fragment() {
         if (isSameSong) {
             controller.play()
         } else {
-            val mediaItem = MediaItemUtils.buildMediaItem(requireContext(), item, serverUrl, accessToken, userId)
+            val mediaItem = MediaItemUtils.buildMediaItem(context ?: return, item, serverUrl, accessToken, userId)
             controller.setMediaItem(mediaItem)
 
             controller.prepare()

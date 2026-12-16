@@ -1037,7 +1037,7 @@ private fun setupRecyclerView() {
     private fun playSongInline(item: EmbyItem) {
         val controller = (activity as? HomeActivity)?.mediaController ?: return
 
-        val mediaItem = MediaItemUtils.buildMediaItem(requireContext(), item, serverUrl, accessToken, userId)
+        val mediaItem = MediaItemUtils.buildMediaItem(context ?: return, item, serverUrl, accessToken, userId)
         controller.setMediaItem(mediaItem)
         controller.prepare()
         controller.play()
@@ -1048,7 +1048,7 @@ private fun setupRecyclerView() {
     private fun playMusic(item: EmbyItem) {
         val controller = (activity as? HomeActivity)?.mediaController ?: return
 
-        val mediaItem = MediaItemUtils.buildMediaItem(requireContext(), item, serverUrl, accessToken, userId)
+        val mediaItem = MediaItemUtils.buildMediaItem(context ?: return, item, serverUrl, accessToken, userId)
         controller.setMediaItem(mediaItem)
         
         controller.prepare()

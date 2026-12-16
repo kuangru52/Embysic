@@ -692,7 +692,7 @@ class LibraryFragment : Fragment() {
             controller.play()
         } else {
             // 构建一个只包含当前歌曲的列表，然后通过 updatePlaylistByMode 自动拉取同文件夹列表
-            val mediaItem = MediaItemUtils.buildMediaItem(requireContext(), item, serverUrl, accessToken, userId)
+            val mediaItem = MediaItemUtils.buildMediaItem(context ?: return, item, serverUrl, accessToken, userId)
             controller.setMediaItem(mediaItem)
 
             controller.prepare()
@@ -713,13 +713,13 @@ class LibraryFragment : Fragment() {
         if (tracks.isEmpty()) return
 
         val target = tracks.getOrNull(index) ?: tracks.first()
-        val mediaItem = MediaItemUtils.buildMediaItem(requireContext(), target, serverUrl, accessToken, userId)
+        val mediaItem = MediaItemUtils.buildMediaItem(context ?: return, target, serverUrl, accessToken, userId)
         controller.setMediaItem(mediaItem)
         controller.prepare()
         controller.play()
 
         // 专辑「随机播放」= 把这张专辑的队列洗一次牌，并记住随机状态（与官方一致）
-        PlaybackMode.setShuffle(requireContext(), shuffle)
+        PlaybackMode.setShuffle(context ?: return, shuffle)
         controller.shuffleModeEnabled = false
         (activity as? HomeActivity)?.updatePlaylistByMode(shuffle)
         PlaybackMode.applyTo(controller)

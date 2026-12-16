@@ -9,7 +9,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,26 +54,36 @@ class ArtistAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val composeView = ComposeView(parent.context)
-        return ViewHolder(composeView)
+        val holder = ViewHolder(composeView)
+        composeView.setContent {
+            val item = holder.item ?: return@setContent
+            ArtistItemRow(
+                item = item,
+                imageUrl = holder.imageUrl,
+                backdrop = holder.backdrop,
+                onClick = holder.onClick,
+            )
+        }
+        holder.onClick = {
+            holder.item?.let { onItemClick(it) }
+        }
+        return holder
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val item = getItem(position)
         val baseUrl = if (serverUrl.endsWith("/")) serverUrl else "$serverUrl/"
-        val imageUrl = "${baseUrl}emby/Items/${item.Id}/Images/Primary?api_key=$accessToken"
-        val activeBackdrop = backdropProvider?.invoke()
-
-        (holder.itemView as ComposeView).setContent {
-            ArtistItemRow(
-                item = item,
-                imageUrl = imageUrl,
-                backdrop = activeBackdrop,
-                onClick = { onItemClick(item) },
-            )
-        }
+        holder.item = item
+        holder.imageUrl = "${baseUrl}emby/Items/${item.Id}/Images/Primary?api_key=$accessToken"
+        holder.backdrop = backdropProvider?.invoke()
     }
 
-    class ViewHolder(view: ComposeView) : RecyclerView.ViewHolder(view)
+    class ViewHolder(view: ComposeView) : RecyclerView.ViewHolder(view) {
+        var item by mutableStateOf<EmbyItem?>(null)
+        var imageUrl by mutableStateOf("")
+        var backdrop by mutableStateOf<com.kyant.backdrop.backdrops.LayerBackdrop?>(null)
+        var onClick: () -> Unit = {}
+    }
 
     class DiffCallback : DiffUtil.ItemCallback<EmbyItem>() {
         override fun areItemsTheSame(oldItem: EmbyItem, newItem: EmbyItem): Boolean = oldItem.Id == newItem.Id
@@ -131,7 +145,7 @@ fun ArtistItemRow(
             val count = item.RecursiveItemCount ?: item.ChildCount
             if (count != null && count > 0) {
                 Text(
-                    text = "$count 首",
+                    text = stringResource(R.string.folder_count_songs, count),
                     style = HoneyBead.meta,
                     color = p.tertiary,
                 )

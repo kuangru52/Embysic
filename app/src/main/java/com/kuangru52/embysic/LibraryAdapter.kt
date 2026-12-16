@@ -3,12 +3,9 @@
 package com.kuangru52.embysic
 
 import kotlin.OptIn
-import android.graphics.Bitmap
-import android.util.LruCache
 import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -32,16 +29,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,16 +79,39 @@ class LibraryAdapter(
     private var serverUrl: String = ""
     private var accessToken: String = ""
 
-    private val bitmapCache = LruCache<String, Bitmap>(100)
     private var lastClickTime: Long = 0
 
     fun setCurrentMediaId(mediaId: String?, albumId: String? = null, path: String? = null) {
-        if ((currentMediaId != mediaId) || (currentAlbumId != albumId) || (currentPlayingPath != path)) {
-            currentMediaId = mediaId
-            currentAlbumId = albumId
-            currentPlayingPath = path
-            notifyDataSetChanged()
+        if ((currentMediaId == mediaId) && (currentAlbumId == albumId) && (currentPlayingPath == path)) return
+        // 只有「正在播放」标记发生变化的行才需要重绘，避免整表重绑
+        val before = playingPositions()
+        currentMediaId = mediaId
+        currentAlbumId = albumId
+        currentPlayingPath = path
+        val after = playingPositions()
+        (before + after).forEach { if (it in 0 until itemCount) notifyItemChanged(it) }
+    }
+
+    private fun playingPositions(): Set<Int> {
+        val result = HashSet<Int>()
+        for (i in 0 until itemCount) {
+            if (isPlayingItem(getItem(i))) result.add(i)
         }
+        return result
+    }
+
+    private fun isPlayingItem(item: EmbyItem): Boolean {
+        val itemBaseId = item.Id.split("_").firstOrNull() ?: item.Id
+        val cleanMediaId = currentMediaId?.split("_")?.firstOrNull() ?: currentMediaId
+        val cleanAlbumId = currentAlbumId?.split("_")?.firstOrNull() ?: currentAlbumId
+
+        val isPlayingTrack = (cleanMediaId != null) && ((item.Id == cleanMediaId) || (itemBaseId == cleanMediaId))
+        val isPlayingFolder = item.IsFolder && (
+            ((cleanAlbumId != null) && ((item.Id == cleanAlbumId) || (itemBaseId == cleanAlbumId))) ||
+                ((!item.Path.isNullOrEmpty()) && (currentPlayingPath?.startsWith(item.Path) == true)) ||
+                ((currentPlayingPath?.contains(item.Name, ignoreCase = true)) == true)
+            )
+        return isPlayingTrack || isPlayingFolder
     }
 
     fun setSelectionMode(enabled: Boolean) {
@@ -110,13 +135,16 @@ class LibraryAdapter(
         return false
     }
 
-    fun toggleSelection(itemId: String) {
-        if (selectedIds.contains(itemId)) {
+    fun toggleSelection(itemId: String, position: Int = -1) {
+        val nowSelected = if (selectedIds.contains(itemId)) {
             selectedIds.remove(itemId)
+            false
         } else {
             selectedIds.add(itemId)
+            true
         }
-        notifyDataSetChanged()
+        if (position >= 0) notifyItemChanged(position) else notifyDataSetChanged()
+        nowSelected
     }
 
     override fun submitList(newItems: List<EmbyItem>?) {
@@ -139,55 +167,31 @@ class LibraryAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val composeView = ComposeView(parent.context)
-        return ViewHolder(composeView)
-    }
-
-    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        val currentPos = holder.bindingAdapterPosition
-        if (currentPos == RecyclerView.NO_POSITION) return
-        val item = getItem(currentPos)
-
-        val itemBaseId = item.Id.split("_").firstOrNull() ?: item.Id
-        val cleanMediaId = currentMediaId?.split("_")?.firstOrNull() ?: currentMediaId
-        val cleanAlbumId = currentAlbumId?.split("_")?.firstOrNull() ?: currentAlbumId
-
-        val isPlayingTrack = (cleanMediaId != null) && ((item.Id == cleanMediaId) || (itemBaseId == cleanMediaId))
-
-        val isPlayingFolder = item.IsFolder && (
-            ((cleanAlbumId != null) && ((item.Id == cleanAlbumId) || (itemBaseId == cleanAlbumId))) ||
-                ((!item.Path.isNullOrEmpty()) && (currentPlayingPath?.startsWith(item.Path) == true)) ||
-                ((currentPlayingPath?.contains(item.Name, ignoreCase = true)) == true)
-            )
-        val isPlayingThis = isPlayingTrack || isPlayingFolder
-        val isSelected = selectedIds.contains(item.Id)
-        val showDelete = expandedDeletePosition == currentPos
-
-        // 曲目没有真实封面标签时，primaryImageUrl 会退到父文件夹拼一个 404 地址，这里直接不给它发请求
-        val serverImageUrl = if (item.Type != "Audio" || item.hasPrimaryImage()) {
-            item.primaryImageUrl(serverUrl, accessToken, 300) ?: ""
-        } else ""
-
-        (holder.itemView as ComposeView).setContent {
+        // Compose 内容只搭一次，之后靠 holder 里的快照状态驱动更新
+        val holder = ViewHolder(composeView)
+        composeView.setContent {
+            val item = holder.item ?: return@setContent
             LibraryItemRow(
                 item = item,
-                isPlayingThis = isPlayingThis,
-                isSelected = isSelected,
-                showDelete = showDelete,
-                imageUrl = serverImageUrl,
-                cachedBitmap = bitmapCache[item.Id],
-                onClick = {
-                    if (item.Id == "BACK_FOLDER") return@LibraryItemRow
-                    if (isSelectionMode) {
-                        toggleSelection(item.Id)
-                        return@LibraryItemRow
-                    }
-                    if (expandedDeletePosition != -1) {
-                        val prev = expandedDeletePosition
-                        expandedDeletePosition = -1
-                        notifyItemChanged(prev)
-                        return@LibraryItemRow
-                    }
-
+                isPlayingThis = holder.isPlayingThis,
+                isSelected = holder.isSelected,
+                showDelete = holder.showDelete,
+                imageUrl = holder.imageUrl,
+                onClick = holder.onClick,
+                onLongClick = holder.onLongClick,
+                onDeleteClick = holder.onDeleteClick,
+            )
+        }
+        holder.onClick = {
+            val item = holder.item
+            if (item != null && item.Id != "BACK_FOLDER") {
+                if (isSelectionMode) {
+                    toggleSelection(item.Id, holder.bindingAdapterPosition)
+                } else if (expandedDeletePosition != -1) {
+                    val prev = expandedDeletePosition
+                    expandedDeletePosition = -1
+                    notifyItemChanged(prev)
+                } else {
                     val currentTime = System.currentTimeMillis()
                     if ((currentTime - lastClickTime) < 300) {
                         onItemDoubleClick?.invoke(item)
@@ -195,24 +199,58 @@ class LibraryAdapter(
                         onItemClick(item)
                     }
                     lastClickTime = currentTime
-                },
-                onLongClick = {
-                    if (item.Id == "BACK_FOLDER" || onItemDelete == null) return@LibraryItemRow
-                    val prev = expandedDeletePosition
-                    expandedDeletePosition = currentPos
-                    if (prev != -1) notifyItemChanged(prev)
-                    notifyItemChanged(expandedDeletePosition)
-                },
-                onDeleteClick = {
-                    expandedDeletePosition = -1
-                    notifyItemChanged(currentPos)
-                    onItemDelete?.invoke(item)
-                },
-            )
+                }
+            }
         }
+        holder.onLongClick = {
+            val item = holder.item
+            val pos = holder.bindingAdapterPosition
+            if (item != null && item.Id != "BACK_FOLDER" && onItemDelete != null && pos != RecyclerView.NO_POSITION) {
+                val prev = expandedDeletePosition
+                expandedDeletePosition = pos
+                if (prev != -1) notifyItemChanged(prev)
+                notifyItemChanged(pos)
+            }
+        }
+        holder.onDeleteClick = {
+            val item = holder.item
+            val pos = holder.bindingAdapterPosition
+            if (item != null) {
+                if (pos != RecyclerView.NO_POSITION) {
+                    expandedDeletePosition = -1
+                    notifyItemChanged(pos)
+                }
+                onItemDelete?.invoke(item)
+            }
+        }
+        return holder
     }
 
-    class ViewHolder(view: ComposeView) : RecyclerView.ViewHolder(view)
+    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        val item = getItem(position)
+
+        // 曲目没有真实封面标签时，primaryImageUrl 会退到父文件夹拼一个 404 地址，这里直接不给它发请求
+        val serverImageUrl = if (item.Type != "Audio" || item.hasPrimaryImage()) {
+            item.primaryImageUrl(serverUrl, accessToken, 300) ?: ""
+        } else ""
+
+        holder.item = item
+        holder.isPlayingThis = isPlayingItem(item)
+        holder.isSelected = selectedIds.contains(item.Id)
+        holder.showDelete = expandedDeletePosition == position
+        holder.imageUrl = serverImageUrl
+    }
+
+    class ViewHolder(val composeView: ComposeView) : RecyclerView.ViewHolder(composeView) {
+        var item by mutableStateOf<EmbyItem?>(null)
+        var isPlayingThis by mutableStateOf(false)
+        var isSelected by mutableStateOf(false)
+        var showDelete by mutableStateOf(false)
+        var imageUrl by mutableStateOf("")
+        var onClick: () -> Unit = {}
+        var onLongClick: () -> Unit = {}
+        var onDeleteClick: () -> Unit = {}
+    }
 
     class DiffCallback : DiffUtil.ItemCallback<EmbyItem>() {
         override fun areItemsTheSame(oldItem: EmbyItem, newItem: EmbyItem): Boolean = oldItem.Id == newItem.Id
@@ -271,7 +309,6 @@ fun LibraryItemRow(
     isSelected: Boolean,
     showDelete: Boolean,
     imageUrl: String,
-    cachedBitmap: Bitmap?,
     backdrop: LayerBackdrop? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -349,20 +386,11 @@ fun LibraryItemRow(
             when {
                 isParentFolder -> androidx.compose.material3.Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回上一级",
+                    contentDescription = stringResource(R.string.cd_up_one_level),
                     tint = p.ink.copy(alpha = 0.55f),
                     modifier = Modifier
                         .padding(start = 4.dp)
                         .size(22.dp),
-                )
-
-                cachedBitmap != null -> Image(
-                    bitmap = cachedBitmap.asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(HoneyBead.artShape),
-                    contentScale = ContentScale.Crop,
                 )
 
                 else -> {
@@ -464,7 +492,7 @@ fun LibraryItemRow(
                         if (!qualityTag.isNullOrEmpty()) Spacer(modifier = Modifier.width(6.dp))
                         androidx.compose.material3.Icon(
                             painter = painterResource(id = R.drawable.ic_heart),
-                            contentDescription = "已收藏",
+                            contentDescription = stringResource(R.string.cd_favorited),
                             tint = p.accent,
                             modifier = Modifier.size(13.dp),
                         )
@@ -490,7 +518,7 @@ fun LibraryItemRow(
                     shape = HoneyBead.buttonShape,
                 ) {
                     Text(
-                        text = "删除",
+                        text = stringResource(R.string.delete),
                         fontSize = 13.sp,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
@@ -529,7 +557,6 @@ fun LibraryItemRowLightPreview() {
                     isSelected = false,
                     showDelete = false,
                     imageUrl = "",
-                    cachedBitmap = null,
                     onClick = {},
                     onLongClick = {},
                     onDeleteClick = {},
@@ -540,7 +567,6 @@ fun LibraryItemRowLightPreview() {
                     isSelected = false,
                     showDelete = false,
                     imageUrl = "",
-                    cachedBitmap = null,
                     onClick = {},
                     onLongClick = {},
                     onDeleteClick = {},

@@ -25,7 +25,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -53,7 +55,7 @@ val HoneyDanger = Color(0xFFE5484D)
 data class ConfirmRequest(
     val title: String,
     val message: String,
-    val confirmLabel: String = "删除",
+    val confirmLabel: String? = null,
     val onConfirm: () -> Unit,
 )
 
@@ -162,7 +164,7 @@ fun GlassConfirmDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = p.secondary,
@@ -190,7 +192,7 @@ fun GlassConfirmDialog(
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = req.confirmLabel,
+                        text = req.confirmLabel ?: stringResource(R.string.delete),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,

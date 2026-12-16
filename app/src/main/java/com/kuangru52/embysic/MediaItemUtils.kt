@@ -91,7 +91,7 @@ object MediaItemUtils {
      * 源码直连失败（比如 APE 这种 ExoPlayer 解不了的容器）时的兜底：
      * 用同一首歌的信息重建一个转码 MediaItem，让服务端现转 an AAC 流。
      */
-    fun transcodeFallback(context: Context, item: MediaItem): MediaItem? {
+    fun transcodeFallback(context: Context, item: MediaItem, startMs: Long = 0L): MediaItem? {
         val extras = item.mediaMetadata.extras ?: return null
         if (extras.getBoolean("is_transcoding", false)) return null
         val itemId = extras.getString("item_id") ?: return null
@@ -115,14 +115,15 @@ object MediaItemUtils {
                 "&Container=aac" +
                 "&Static=false" +
                 "&EnableDirectPlay=false" +
-                "&EnableDirectStream=false"
+                "&EnableDirectStream=false" +
+                if (startMs > 0) "&StartPositionTicks=${startMs * 10000}" else ""
 
         val newExtras = Bundle(extras).apply {
             putString("play_session_id", sessionId)
             putString("codec", "AAC")
             putInt("bitrate", 256000)
             putBoolean("is_transcoding", true)
-            putLong("real_start_ms", 0L)
+            putLong("real_start_ms", startMs)
         }
 
         return item.buildUpon()
@@ -220,7 +221,7 @@ object MediaItemUtils {
         metadataBuilder
             .setTitle(song.Name)
             .setDisplayTitle(song.Name)
-            .setArtist(song.Artists?.joinToString(", ") ?: "未知艺术家")
+            .setArtist(song.Artists?.joinToString(", ") ?: context.getString(R.string.unknown_artist))
             .setAlbumTitle(song.Album)
             .setAlbumArtist(song.AlbumArtists?.firstOrNull()?.Name ?: song.Artists?.firstOrNull())
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)

@@ -28,7 +28,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -128,7 +130,7 @@ fun GlassUpdateDialog(
                 .padding(horizontal = 22.dp, vertical = 22.dp),
         ) {
             Text(
-                text = "发现新版本",
+                text = stringResource(R.string.new_version_found),
                 style = HoneyBead.title,
                 color = p.ink,
             )
@@ -136,7 +138,7 @@ fun GlassUpdateDialog(
             Spacer(Modifier.height(6.dp))
 
             Text(
-                text = "当前 v${BuildConfig.VERSION_NAME} → 最新 ${rel.tag_name}",
+                text = stringResource(R.string.current_to_latest, BuildConfig.VERSION_NAME, rel.tag_name),
                 style = HoneyBead.meta,
                 color = p.secondary,
             )
@@ -162,7 +164,7 @@ fun GlassUpdateDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "稍后",
+                    text = stringResource(R.string.later),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = p.secondary,
@@ -189,7 +191,7 @@ fun GlassUpdateDialog(
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = "立即更新",
+                        text = stringResource(R.string.update_now),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,

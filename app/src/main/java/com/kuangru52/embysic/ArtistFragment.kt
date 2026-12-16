@@ -85,7 +85,7 @@ class ArtistFragment : Fragment() {
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                HoneyScreenHeader(title = "歌手", isDark = isDark)
+                HoneyScreenHeader(title = getString(R.string.artists_title), isDark = isDark)
             }
         }
         return composeView
@@ -132,7 +132,7 @@ class ArtistFragment : Fragment() {
                 adapter.submitList(items)
             } catch (e: Exception) {
                 Log.e("ArtistFragment", "Error loading artists", e)
-                Toast.makeText(context, "加载失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, getString(R.string.load_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
             } finally {
                 progressBar.visibility = View.GONE
             }

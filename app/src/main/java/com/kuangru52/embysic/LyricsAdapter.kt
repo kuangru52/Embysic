@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,42 +59,54 @@ class LyricsAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val composeView = ComposeView(parent.context)
-        return ViewHolder(composeView)
+        // 每行的 Compose 只搭一次，之后靠快照状态更新，滚动/切换高亮时不再重建 composition
+        val holder = ViewHolder(composeView)
+        composeView.setContent {
+            val line = holder.line ?: return@setContent
+            LyricItemRow(
+                line = line,
+                isCurrent = holder.isCurrent,
+                isClicked = holder.isClicked,
+                onContentClick = holder.onContentClick,
+                onBlankClick = { onItemClick() },
+            )
+        }
+        holder.onContentClick = {
+            val line = holder.line
+            if (line != null) {
+                if ((line.timeMs >= 0) && (onSeekTo != null)) {
+                    val oldClicked = clickedLineIndex
+                    clickedLineIndex = holder.bindingAdapterPosition
+                    if (oldClicked != -1) notifyItemChanged(oldClicked)
+                    if (clickedLineIndex != -1) notifyItemChanged(clickedLineIndex)
+
+                    handler.removeCallbacks(resetClickedIndexRunnable)
+                    handler.postDelayed(resetClickedIndexRunnable, 2000)
+
+                    onSeekTo.invoke(line.timeMs)
+                } else {
+                    onItemClick()
+                }
+            }
+        }
+        return holder
     }
 
     @UnstableApi
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        val line = lines[position]
-        val isCurrent = position == currentLineIndex
-        val isClicked = position == clickedLineIndex
+        holder.line = lines[position]
+        holder.isCurrent = position == currentLineIndex
+        holder.isClicked = position == clickedLineIndex
+    }
 
-        (holder.itemView as ComposeView).setContent {
-            LyricItemRow(
-                line = line,
-                isCurrent = isCurrent,
-                isClicked = isClicked,
-                onContentClick = {
-                    if ((line.timeMs >= 0) && (onSeekTo != null)) {
-                        val oldClicked = clickedLineIndex
-                        clickedLineIndex = holder.bindingAdapterPosition
-                        if (oldClicked != -1) notifyItemChanged(oldClicked)
-                        if (clickedLineIndex != -1) notifyItemChanged(clickedLineIndex)
-
-                        handler.removeCallbacks(resetClickedIndexRunnable)
-                        handler.postDelayed(resetClickedIndexRunnable, 2000)
-
-                        onSeekTo.invoke(line.timeMs)
-                    } else {
-                        onItemClick()
-                    }
-                },
-            ) { onItemClick() }
-        }
+    class ViewHolder(view: ComposeView) : RecyclerView.ViewHolder(view) {
+        var line by mutableStateOf<LrcLine?>(null)
+        var isCurrent by mutableStateOf(false)
+        var isClicked by mutableStateOf(false)
+        var onContentClick: () -> Unit = {}
     }
 
     override fun getItemCount(): Int = lines.size
-
-    class ViewHolder(view: ComposeView) : RecyclerView.ViewHolder(view)
 }
 
 @Composable

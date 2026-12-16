@@ -143,12 +143,14 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // 源码直连解不了的容器（APE 等）：同一首改用服务端转码再播一次
+                // 源码直连解不了的容器（APE 等）：同一首改用服务端转码再播一次。
+                // 从当前进度续播而不是回零——网络中途断掉再兜底时尤其明显。
                 val item = exoPlayer.currentMediaItem ?: return
                 if (fallbackTriedId == item.mediaId) return
-                val fallback = MediaItemUtils.transcodeFallback(this@PlaybackService, item) ?: return
+                val resumeMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val fallback = MediaItemUtils.transcodeFallback(this@PlaybackService, item, resumeMs) ?: return
                 fallbackTriedId = item.mediaId
-                exoPlayer.setMediaItem(fallback)
+                exoPlayer.setMediaItem(fallback, resumeMs)
                 exoPlayer.prepare()
                 exoPlayer.play()
             }
@@ -159,7 +161,7 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(notificationProvider)
 
         mediaSession = MediaSession.Builder(this, wrappedPlayer)
-            .setCallback(CustomCallback())
+            .setCallback(CustomCallback(applicationContext))
             .setSessionActivity(
                 android.app.PendingIntent.getActivity(
                     this,
@@ -464,7 +466,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private class CustomCallback : MediaSession.Callback {
+    private class CustomCallback(private val appContext: android.content.Context) : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             val player = session.player
             val playerCommands = player.availableCommands.buildUpon()
@@ -491,16 +493,16 @@ class PlaybackService : MediaSessionService() {
             val buttons = mutableListOf<CommandButton>()
             // 上一首 / 下一首用 *_MEDIA_ITEM 语义：直接切歌，而不是「先回到本曲开头」。
             if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) {
-                buttons += button(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, R.drawable.ic_skip_previous_vector, "上一首")
+                buttons += button(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, R.drawable.ic_skip_previous_vector, appContext.getString(R.string.cd_previous))
             }
             if (player.isCommandAvailable(Player.COMMAND_SEEK_BACK)) {
-                buttons += button(Player.COMMAND_SEEK_BACK, R.drawable.ic_replay_10, "快退 10 秒")
+                buttons += button(Player.COMMAND_SEEK_BACK, R.drawable.ic_replay_10, appContext.getString(R.string.seek_back_10))
             }
             if (player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)) {
-                buttons += button(Player.COMMAND_SEEK_FORWARD, R.drawable.ic_forward_10, "快进 10 秒")
+                buttons += button(Player.COMMAND_SEEK_FORWARD, R.drawable.ic_forward_10, appContext.getString(R.string.seek_forward_10))
             }
             if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)) {
-                buttons += button(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, R.drawable.ic_skip_next_vector, "下一首")
+                buttons += button(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, R.drawable.ic_skip_next_vector, appContext.getString(R.string.cd_next))
             }
             return buttons
         }

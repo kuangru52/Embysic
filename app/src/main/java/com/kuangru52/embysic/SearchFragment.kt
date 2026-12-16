@@ -256,13 +256,13 @@ class SearchFragment : Fragment() {
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = "返回",
+                                        contentDescription = stringResource(R.string.cd_back),
                                         tint = HoneyBead.of(isDark).ink,
                                         modifier = Modifier.size(24.dp),
                                     )
                                 }
                                 Text(
-                                    text = "搜索",
+                                    text = stringResource(R.string.nav_search),
                                     style = HoneyBead.display,
                                     color = HoneyBead.of(isDark).ink,
                                     maxLines = 1,
@@ -589,7 +589,7 @@ private fun SearchSuggestions(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = HoneyAccentStore.options.firstOrNull { it.id == HoneyAccentStore.selectedId }?.label ?: "",
+                text = HoneyAccentStore.options.firstOrNull { it.id == HoneyAccentStore.selectedId }?.let { stringResource(it.labelRes) } ?: "",
                 style = HoneyBead.meta,
                 color = p.tertiary,
                 maxLines = 1,
@@ -632,7 +632,7 @@ private fun SearchSuggestions(
                 selected = tab == 0,
             ) { tab = 0 }
             DiscoverTab(
-                text = "经常播放",
+                text = stringResource(R.string.frequently_played),
                 isDark = isDark,
                 selected = tab == 1,
             ) { tab = 1 }
@@ -642,14 +642,14 @@ private fun SearchSuggestions(
         val loadingNow = if (tab == 0) loadingLatest else loadingFrequent
         if (list.isEmpty() && loadingNow) {
             Text(
-                text = if (tab == 0) "正在取服务器上的最新音乐…" else "正在取服务器上的播放记录…",
+                text = if (tab == 0) stringResource(R.string.loading_latest_music) else stringResource(R.string.loading_recent_plays),
                 style = HoneyBead.meta,
                 color = p.secondary,
                 modifier = Modifier.padding(horizontal = HoneyBead.margin, vertical = 12.dp),
             )
         } else if (list.isEmpty()) {
             Text(
-                text = if (tab == 0) "服务器上暂时没有可显示的内容" else "还没有播放记录",
+                text = if (tab == 0) stringResource(R.string.no_content_on_server) else stringResource(R.string.no_play_history),
                 style = HoneyBead.meta,
                 color = p.secondary,
                 modifier = Modifier.padding(horizontal = HoneyBead.margin, vertical = 12.dp),
@@ -671,7 +671,7 @@ private fun SearchSuggestions(
 
         if (recent.isEmpty() && latest.isEmpty() && frequent.isEmpty()) {
             Text(
-                text = "输入歌名、歌手或专辑，或者先在「曲库」里逛逛。",
+                text = stringResource(R.string.search_empty_hint),
                 style = HoneyBead.meta,
                 color = p.secondary,
                 modifier = Modifier.padding(horizontal = HoneyBead.margin, vertical = 24.dp),
@@ -743,15 +743,15 @@ private fun DiscoverRow(
         listOfNotNull(
             item.AlbumArtist?.takeIf { it.isNotBlank() } ?: item.Artists?.firstOrNull()?.takeIf { it.isNotBlank() },
             item.Album?.takeIf { it.isNotBlank() },
-        ).joinToString(" · ").ifBlank { "未知专辑" }
+        ).joinToString(" · ").ifBlank { stringResource(R.string.unknown_album) }
     } else {
         val count = item.RecursiveItemCount ?: item.ChildCount ?: 0
         val kind = when (item.Type) {
-            "MusicAlbum" -> "专辑"
-            "MusicArtist" -> "艺人"
-            else -> "文件夹"
+            "MusicAlbum" -> stringResource(R.string.kind_album)
+            "MusicArtist" -> stringResource(R.string.kind_artist)
+            else -> stringResource(R.string.kind_folder)
         }
-        if ((item.Type != "MusicArtist") && (count > 0)) "$kind · $count 首" else kind
+        if ((item.Type != "MusicArtist") && (count > 0)) stringResource(R.string.kind_with_count, kind, count) else kind
     }
 
     Row(
@@ -835,7 +835,7 @@ private fun ScanLibraryCapsule(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     Text(
-        text = if (busy) "扫描中…" else "刷新媒体库",
+        text = if (busy) stringResource(R.string.scanning) else stringResource(R.string.refresh_library),
         style = HoneyBead.meta.copy(fontSize = 13.sp),
         color = p.ink.copy(alpha = if (busy) 0.55f else 1f),
         maxLines = 1,
@@ -955,23 +955,23 @@ private fun setupRecyclerView() {
     /** 和连点 5 次底栏「曲库」完全一致：让 Emby 服务器重扫曲库。 */
     private suspend fun scanLibrary() {
         val ctx = context ?: return
-        Toast.makeText(ctx, "正在扫描曲库...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, ctx.getString(R.string.syncing_library), Toast.LENGTH_SHORT).show()
         try {
             val service = apiService
             if (service == null) {
-                Toast.makeText(ctx, "扫描失败: 未连接服务器", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, ctx.getString(R.string.scan_failed_no_server), Toast.LENGTH_SHORT).show()
                 return
             }
             service.refreshLibrary(authHeader)
             withContext(Dispatchers.Main) {
-                Toast.makeText(ctx, "扫描完成", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, ctx.getString(R.string.scan_complete), Toast.LENGTH_SHORT).show()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("SearchFragment", "Error scanning library", e)
             withContext(Dispatchers.Main) {
-                Toast.makeText(ctx, "扫描失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, ctx.getString(R.string.scan_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
             }
         }
     }

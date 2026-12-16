@@ -18,8 +18,11 @@ import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -315,7 +318,13 @@ fun PlayerComposeScreen(
 
     var isLyricsVisible by remember { mutableStateOf(false) }
     var lyricsLines by remember { mutableStateOf<List<LrcLine>>(emptyList()) }
-    var activeLyricIndex by remember { mutableIntStateOf(0) }
+    // 当前高亮行随播放进度走，用 derivedStateOf 只在真正跨行时才触发重组
+    val activeLyricIndex by remember(lyricsLines) {
+        derivedStateOf {
+            if (lyricsLines.isEmpty()) 0
+            else lyricsLines.indexOfLast { it.timeMs <= currentPosition }.coerceAtLeast(0)
+        }
+    }
 
     var isDraggingSeekBar by remember { mutableStateOf(false) }
     var dragProgressMs by remember { mutableLongStateOf(0L) }
@@ -327,19 +336,31 @@ fun PlayerComposeScreen(
     var volumeProgress by remember { mutableIntStateOf(0) }
     var volumeMax by remember { mutableIntStateOf(15) }
 
-    var discRotation by remember { mutableFloatStateOf(0f) }
+    val discAngle = remember { Animatable(0f) }
     var volumeDotViewRef by remember { mutableStateOf<VolumeDotView?>(null) }
 
-    // 旋转动画与进度更新
+    // 唱片旋转：交给动画时钟，只在 graphicsLayer 里读取角度，不触发任何重组
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            discAngle.animateTo(
+                targetValue = discAngle.value + 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 24000, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+            )
+        }
+    }
+
+    // 进度刷新：100ms 一次足够跟手，比原来 30ms 少三分之二的重组
     LaunchedEffect(isPlaying) {
         while (isPlaying) {
-            discRotation = (discRotation + 0.5f) % 360f
             if (!isDraggingSeekBar) {
                 currentPosition = player.currentPosition
                 val injectDur = player.currentMediaItem?.mediaMetadata?.extras?.getLong("duration_ms") ?: 0L
                 duration = if (player.duration > 0) player.duration else injectDur
             }
-            delay(30.milliseconds)
+            delay(100.milliseconds)
         }
     }
 
@@ -367,14 +388,6 @@ fun PlayerComposeScreen(
         label = "needleRotation"
     )
 
-    // 歌词高光计算
-    LaunchedEffect(currentPosition, lyricsLines) {
-        if (lyricsLines.isNotEmpty()) {
-            val idx = lyricsLines.indexOfLast { it.timeMs <= currentPosition }
-            if (idx >= 0) activeLyricIndex = idx
-        }
-    }
-
     // 元数据提取
     val metadata = currentItem?.mediaMetadata
     val rawMediaId = currentItem?.mediaId ?: ""
@@ -385,7 +398,8 @@ fun PlayerComposeScreen(
     val artistAlbumText = if (album.isEmpty()) artist else "$artist - $album"
     val isFavorite = metadata?.extras?.getBoolean("is_favorite", false) ?: false
     val isTranscoding = metadata?.extras?.getBoolean("is_transcoding", false) ?: false
-    val codec = metadata?.extras?.getString("codec", "未知") ?: "未知"
+    val codec = metadata?.extras?.getString("codec", stringResource(R.string.unknown_codec))
+        ?: stringResource(R.string.unknown_codec)
     val bitrate = (metadata?.extras?.getInt("bitrate", 0) ?: 0) / 1000
     val artworkUri = metadata?.artworkUri
 
@@ -395,8 +409,9 @@ fun PlayerComposeScreen(
     // 定制拉取 Emby/网易云歌词
     LaunchedEffect(itemId, isLyricsVisible) {
         if (isLyricsVisible && lyricsLines.isEmpty() && itemId.isNotEmpty()) {
-            if (LyricUtils.lyricsCache.containsKey(itemId)) {
-                lyricsLines = LyricUtils.lyricsCache[itemId]!!
+            val cachedLyrics = LyricUtils.lyricsCache.get(itemId)
+            if (cachedLyrics != null) {
+                lyricsLines = cachedLyrics
             } else {
                 // Emby 把歌词存成字幕流，走 Subtitles/{index}/Stream.js；没有才降级到网易云
                 val embyLines = EmbyLyrics.fetch(
@@ -407,7 +422,7 @@ fun PlayerComposeScreen(
                     artist = artist,
                 )
                 if (embyLines.isNotEmpty()) {
-                    LyricUtils.lyricsCache[itemId] = embyLines
+                    LyricUtils.lyricsCache.put(itemId, embyLines)
                     lyricsLines = embyLines
                 } else {
                     LyricUtils.fetchNeteaseMetadata(
@@ -517,10 +532,11 @@ fun PlayerComposeScreen(
                         ) {}
 
                         // 2. 黑胶唱片 (300dp x 300dp, 旋转)
+                        //    角度在 graphicsLayer 里读取：只重绘这一层，不参与重组
                         Box(
                             modifier = Modifier
                                 .size(300.dp)
-                                .rotate(discRotation),
+                                .graphicsLayer { rotationZ = discAngle.value },
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
@@ -757,7 +773,12 @@ fun PlayerComposeScreen(
                                     }
                                 }
                                 metadata?.extras?.putBoolean("is_favorite", !isFav)
-                                Toast.makeText(context, if (!isFav) "已添加收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    if (!isFav) context.getString(R.string.added_to_favorites)
+                                    else context.getString(R.string.removed_from_favorites),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             } catch (_: Exception) {}
                         }
                     },
@@ -775,7 +796,7 @@ fun PlayerComposeScreen(
                 ) {
                     Icon(
                         painter = painterResource(id = if (isFavorite) R.drawable.ic_heart else R.drawable.ic_heart_border),
-                        contentDescription = "收藏",
+                        contentDescription = stringResource(R.string.cd_favorite),
                         tint = if (isFavorite) p.accent else p.tertiary,
                         modifier = Modifier.size(32.dp)
                     )
@@ -786,7 +807,7 @@ fun PlayerComposeScreen(
             var qualityClickCount by remember { mutableIntStateOf(0) }
             var lastQualityClickTime by remember { mutableLongStateOf(0L) }
 
-            val qualityText = if (!isTranscoding) "⚠️ 源码播放 $codec ${bitrate}kbps" else "正在转码 $codec ${bitrate}kbps"
+            val qualityText = if (!isTranscoding) stringResource(R.string.source_playback, codec, bitrate) else stringResource(R.string.transcoding, codec, bitrate)
             Text(
                 text = qualityText,
                 fontSize = 11.sp,
@@ -949,7 +970,7 @@ fun PlayerComposeScreen(
                     ModeButton(
                         iconRes = R.drawable.ic_shuffle_vector,
                         active = shuffleMode,
-                        contentDescription = "随机播放",
+                        contentDescription = stringResource(R.string.cd_shuffle),
                         onClick = {
                             // 与官方一致：随机=把当前队列重排一次，ExoPlayer 自身随机保持关闭
                             val nextShuffle = !PlaybackMode.shuffle
@@ -973,7 +994,7 @@ fun PlayerComposeScreen(
                             else -> R.drawable.ic_sequential_vector
                         },
                         active = repeatMode != Player.REPEAT_MODE_OFF,
-                        contentDescription = "循环模式",
+                        contentDescription = stringResource(R.string.cd_repeat_mode),
                         onClick = {
                             val nextRepeat = PlaybackMode.nextRepeatMode()
                             PlaybackMode.setRepeat(context, nextRepeat)
@@ -1016,7 +1037,7 @@ fun PlayerComposeScreen(
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_skip_previous_vector),
-                        contentDescription = "上一首",
+                        contentDescription = stringResource(R.string.cd_previous),
                         tint = p.ink,
                         modifier = Modifier.size(36.dp)
                     )
@@ -1037,7 +1058,7 @@ fun PlayerComposeScreen(
                 ) {
                     Icon(
                         painter = painterResource(id = if (isPlaying) R.drawable.ic_pause_vector else R.drawable.ic_play_vector),
-                        contentDescription = "播放暂停",
+                        contentDescription = stringResource(R.string.cd_play_pause),
                         tint = p.canvas,
                         modifier = Modifier.size(32.dp)
                     )
@@ -1054,7 +1075,7 @@ fun PlayerComposeScreen(
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_skip_next_vector),
-                        contentDescription = "下一首",
+                        contentDescription = stringResource(R.string.cd_next),
                         tint = p.ink,
                         modifier = Modifier.size(36.dp)
                     )
@@ -1359,14 +1380,14 @@ fun PlayerDialogPreviewContent(
                 ) {
                     Icon(
                         painter = painterResource(id = if (isFavorite) R.drawable.ic_heart else R.drawable.ic_heart_border),
-                        contentDescription = "收藏",
+                        contentDescription = stringResource(R.string.cd_favorite),
                         tint = if (isFavorite) p.accent else p.tertiary,
                         modifier = Modifier.size(32.dp)
                     )
                 }
             }
 
-            val qualityText = if (!isTranscoding) "⚠️ 源码播放 $codec ${bitrate}kbps" else "正在转码 $codec ${bitrate}kbps"
+            val qualityText = if (!isTranscoding) stringResource(R.string.source_playback, codec, bitrate) else stringResource(R.string.transcoding, codec, bitrate)
             Text(
                 text = qualityText,
                 fontSize = 11.sp,
@@ -1426,7 +1447,7 @@ fun PlayerDialogPreviewContent(
                 IconButton(onClick = {}, modifier = Modifier.size(24.dp)) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_repeat_vector),
-                        contentDescription = "播放模式",
+                        contentDescription = stringResource(R.string.cd_play_mode),
                         tint = Color.White.copy(alpha = 0.7f)
                     )
                 }
@@ -1448,7 +1469,7 @@ fun PlayerDialogPreviewContent(
                 IconButton(onClick = {}, modifier = Modifier.size(48.dp)) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_skip_previous_vector),
-                        contentDescription = "上一首",
+                        contentDescription = stringResource(R.string.cd_previous),
                         tint = p.ink,
                         modifier = Modifier.size(36.dp)
                     )
@@ -1459,7 +1480,7 @@ fun PlayerDialogPreviewContent(
                 IconButton(onClick = {}, modifier = Modifier.size(72.dp)) {
                     Icon(
                         painter = painterResource(id = if (isPlaying) R.drawable.ic_pause_vector else R.drawable.ic_play_vector),
-                        contentDescription = "播放暂停",
+                        contentDescription = stringResource(R.string.cd_play_pause),
                         tint = Color.White,
                         modifier = Modifier.size(56.dp)
                     )
@@ -1470,7 +1491,7 @@ fun PlayerDialogPreviewContent(
                 IconButton(onClick = {}, modifier = Modifier.size(48.dp)) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_skip_next_vector),
-                        contentDescription = "下一首",
+                        contentDescription = stringResource(R.string.cd_next),
                         tint = p.ink,
                         modifier = Modifier.size(36.dp)
                     )

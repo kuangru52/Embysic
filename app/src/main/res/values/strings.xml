@@ -91,5 +91,118 @@
     <string name="dev_mode_disabled">Developer mode disabled</string>
     <string name="dev_mode_clicks_remaining">Tap %1$d more times to enter developer mode</string>
     <string name="update_available">Update</string>
-    <string name="settings_migrated">Settings have been migrated to auto-optimization</string>
+    <string name="settings_migrated">Settings have been auto-optimized</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_back">Back</string>
+    <string name="cd_favorite">Favorite</string>
+    <string name="cd_shuffle">Shuffle</string>
+    <string name="cd_repeat_mode">Repeat mode</string>
+    <string name="cd_play_mode">Play mode</string>
+    <string name="cd_previous">Previous</string>
+    <string name="cd_next">Next</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_show_password">Show password</string>
+    <string name="cd_hide_password">Hide password</string>
+
+    <!-- Player extras -->
+    <string name="unknown_codec">Unknown</string>
+
+    <!-- Search -->
+    <string name="frequently_played">Frequently played</string>
+    <string name="loading_latest_music">Fetching the latest music from the server…</string>
+    <string name="loading_recent_plays">Fetching play history from the server…</string>
+    <string name="no_content_on_server">Nothing to show on this server yet</string>
+    <string name="no_play_history">No play history yet</string>
+    <string name="search_empty_hint">Type a song, artist or album, or browse your library first.</string>
+    <string name="unknown_album">Unknown album</string>
+    <string name="kind_album">Album</string>
+    <string name="kind_artist">Artist</string>
+    <string name="kind_folder">Folder</string>
+    <string name="kind_hierarchy">Hierarchy</string>
+    <string name="kind_with_count">%1$s · %2$d songs</string>
+    <string name="scanning">Scanning…</string>
+    <string name="refresh_library">Refresh library</string>
+    <string name="scan_complete">Scan finished</string>
+    <string name="scan_failed_no_server">Scan failed: not connected to a server</string>
+    <string name="scan_failed">Scan failed: %1$s</string>
+
+    <!-- Titles -->
+    <string name="library_title">Music library</string>
+    <string name="recent_title">Recently played</string>
+    <string name="favorite_title">My favorites</string>
+    <string name="unfavorited_named">Removed from favorites: %1$s</string>
+    <string name="operation_failed">Operation failed: %1$s</string>
+
+    <!-- Login -->
+    <string name="login_error_code">Error code: %1$d %2$s</string>
+    <string name="server_error">The server returned an error</string>
+    <string name="connect_failed">Connection failed: %1$s</string>
+    <string name="login_tagline">Fall in love with music again</string>
+    <string name="login_after_hint">Log in to start your music journey</string>
+    <string name="login_feature_1">Hear exactly what you want</string>
+
+    <!-- Glass tuning -->
+    <string name="saved_dock_glass">Dock glass parameters saved</string>
+    <string name="saved_search_glass">Search bar glass parameters saved</string>
+
+    <!-- About / support -->
+    <string name="cannot_open_link">Cannot open the link</string>
+    <string name="qq_not_installed">QQ not found, or the link cannot be opened</string>
+    <string name="wechat_code_saved">QR code saved to your gallery — scan it in WeChat</string>
+    <string name="save_failed">Save failed</string>
+    <string name="alipay_not_installed">Alipay not found, please install it and retry</string>
+    <string name="alipay_jump_failed">Could not switch to Alipay, please open it manually</string>
+    <string name="support_eyebrow">SUPPORT</string>
+    <string name="support_title">Donate</string>
+    <string name="donate_body_1">May Embysic light up a warm moment in your busy day.</string>
+    <string name="donate_body_2">Built on sleepless nights — a cup of coffee keeps it going.</string>
+    <string name="donate_body_3">Donations are entirely voluntary and unlock nothing extra.</string>
+    <string name="donate_alipay">Donate via Alipay</string>
+    <string name="donate_wechat">Donate via WeChat</string>
+    <string name="donate_wechat_hint">WeChat donation saves the QR code to your gallery; scan it with WeChat.</string>
+    <string name="community_section">Community</string>
+    <string name="qq_group_title">QQ group</string>
+    <string name="qq_group_meta">Group 1027610757 · tap to join</string>
+    <string name="donate_footer">May every melody heal an ordinary day.</string>
+    <string name="storage_section">Storage</string>
+    <string name="cache_usage">Cache size</string>
+    <string name="cache_calculating">Calculating…</string>
+    <string name="cache_clearing">Clearing…</string>
+
+    <!-- Album detail -->
+    <string name="tracks">Tracks</string>
+    <string name="play_all">Play all</string>
+    <string name="album_stats">%1$d songs · %2$d min</string>
+    <string name="delete">Delete</string>
+    <string name="artists_title">Artists</string>
+    <string name="cd_up_one_level">Up one level</string>
+    <string name="cd_favorited">In favorites</string>
+
+    <!-- Update dialog -->
+    <string name="new_version_found">New version available</string>
+    <string name="current_to_latest">Current v%1$s → latest %2$s</string>
+    <string name="later">Later</string>
+    <string name="update_now">Update now</string>
+    <string name="cd_reset">Reset</string>
+    <string name="cd_save">Save</string>
+    <string name="cd_close">Close</string>
+
+    <!-- Notification -->
+    <string name="seek_back_10">Back 10 seconds</string>
+    <string name="seek_forward_10">Forward 10 seconds</string>
+
+    <!-- Accent names -->
+    <string name="accent_amber">Amber</string>
+    <string name="accent_peach">Peach</string>
+    <string name="accent_berry">Berry</string>
+    <string name="accent_rose">Rose</string>
+    <string name="accent_dusk">Dusk</string>
+    <string name="accent_indigo">Indigo</string>
+    <string name="accent_lake">Lake</string>
+    <string name="accent_turquoise">Turquoise</string>
+    <string name="accent_sprout">Sprout</string>
+    <string name="accent_sand">Sand</string>
+    <string name="accent_graphite">Graphite</string>
+    <string name="accent_emby">Emby green</string>
 </resources>

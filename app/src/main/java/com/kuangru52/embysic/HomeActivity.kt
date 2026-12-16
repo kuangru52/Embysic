@@ -278,7 +278,7 @@ class HomeActivity : AppCompatActivity() {
                             putFloat("glass_contrast", glassContrast)
                             putFloat("glass_white_point", glassWhitePoint)
                         }
-                        Toast.makeText(this@HomeActivity, "已保存底栏 Liquid Glass 参数", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@HomeActivity, getString(R.string.saved_dock_glass), Toast.LENGTH_SHORT).show()
                     },
                     searchCornerRadius = searchCornerRadius,
                     searchBlurRadius = searchBlurRadius,
@@ -323,7 +323,7 @@ class HomeActivity : AppCompatActivity() {
                             putFloat("search_contrast", searchContrast)
                             putFloat("search_white_point", searchWhitePoint)
                         }
-                        Toast.makeText(this@HomeActivity, "已保存搜索框 Liquid Glass 参数", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@HomeActivity, getString(R.string.saved_search_glass), Toast.LENGTH_SHORT).show()
                     }
                 ) {
                     if (supportFragmentManager.findFragmentById(R.id.fragment_container) == null) {
@@ -624,16 +624,16 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun scanLibrary() {
-        Toast.makeText(this, "正在扫描曲库...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.syncing_library), Toast.LENGTH_SHORT).show()
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 apiService?.refreshLibrary(authHeader)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@HomeActivity, "扫描完成", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@HomeActivity, getString(R.string.scan_complete), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@HomeActivity, "扫描失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@HomeActivity, getString(R.string.scan_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -733,7 +733,7 @@ class HomeActivity : AppCompatActivity() {
                                 putFloat("search_contrast", searchContrast)
                                 putFloat("search_white_point", searchWhitePoint)
                             }
-                            Toast.makeText(this@HomeActivity, "已保存搜索框 Liquid Glass 参数", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@HomeActivity, getString(R.string.saved_search_glass), Toast.LENGTH_SHORT).show()
                         },
                         onClose = {
                             showGlassTuningDialog = false
@@ -785,7 +785,7 @@ class HomeActivity : AppCompatActivity() {
                                 putFloat("glass_contrast", glassContrast)
                                 putFloat("glass_white_point", glassWhitePoint)
                             }
-                            Toast.makeText(this@HomeActivity, "已保存底栏 Liquid Glass 参数", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@HomeActivity, getString(R.string.saved_dock_glass), Toast.LENGTH_SHORT).show()
                         },
                         onClose = {
                             showGlassTuningDialog = false

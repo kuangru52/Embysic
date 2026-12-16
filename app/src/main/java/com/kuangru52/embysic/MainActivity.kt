@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -148,7 +149,7 @@ class MainActivity : AppCompatActivity() {
                             val displayError = if (!responseBody.isNullOrBlank()) {
                                 responseBody
                             } else {
-                                "错误码: $responseCode $responseMessage"
+                                getString(R.string.login_error_code, responseCode, responseMessage ?: "")
                             }
                             Pair(false, displayError)
                         }
@@ -171,7 +172,7 @@ class MainActivity : AppCompatActivity() {
                         apply()
                     }
                     
-                    Toast.makeText(this@MainActivity, "登录成功！", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, getString(R.string.login_success), Toast.LENGTH_SHORT).show()
 
                     @OptIn(UnstableApi::class)
                     val intent = Intent(this@MainActivity, HomeActivity::class.java)
@@ -179,12 +180,12 @@ class MainActivity : AppCompatActivity() {
                     startActivity(intent)
                     finish()
                 } else {
-                    val errorMsg = result.second ?: "服务器返回错误"
+                    val errorMsg = result.second ?: getString(R.string.server_error)
                     Toast.makeText(this@MainActivity, errorMsg, Toast.LENGTH_SHORT).show()
                     Log.w("EmbyLogin", "Authentication failed (HTTP/server response omitted)")
                 }
             } catch (e: Exception) {
-                Toast.makeText(this@MainActivity, "连接失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, getString(R.string.connect_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
                 Log.e("EmbyLogin", "Login request failed (${e.javaClass.simpleName})")
             }
         }
@@ -302,7 +303,7 @@ fun PhoneLoginLayout(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "重新爱上音乐！",
+                        text = stringResource(R.string.login_tagline),
                         style = HoneyBead.meta,
                         color = p.secondary,
                     )
@@ -406,7 +407,7 @@ fun TabletLoginLayout(
                         color = contentColor
                     )
                     Text(
-                        text = "重新爱上音乐！",
+                        text = stringResource(R.string.login_tagline),
                         fontSize = 14.sp,
                         color = contentColor.copy(alpha = 0.6f),
                         modifier = Modifier.padding(top = 8.dp)
@@ -469,8 +470,8 @@ fun TabletLoginLayout(
                     
                     Spacer(modifier = Modifier.height(40.dp))
                     
-                    Text("未在播放", color = contentColor.copy(alpha = 0.7f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("登录后开启音乐之旅", color = contentColor.copy(alpha = 0.4f), fontSize = 14.sp)
+                    Text(stringResource(R.string.not_playing), color = contentColor.copy(alpha = 0.7f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.login_after_hint), color = contentColor.copy(alpha = 0.4f), fontSize = 14.sp)
                     
                     Spacer(modifier = Modifier.height(40.dp))
                     
@@ -495,7 +496,7 @@ fun TabletLoginLayout(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     repeat(5) { i ->
                         Text(
-                            if (i == 2) "听你想听的音乐" else "...",
+                            if (i == 2) stringResource(R.string.login_feature_1) else "...",
                             color = if (i == 2) contentColor.copy(alpha = 0.7f) else contentColor.copy(alpha = 0.2f),
                             fontSize = if (i == 2) 24.sp else 18.sp,
                             modifier = Modifier.padding(vertical = 12.dp),
@@ -556,21 +557,21 @@ fun LoginForm(
                 LoginInput(
                     value = server,
                     onValueChange = onServerChange,
-                    placeholder = "emby地址 https://domain:port/",
+                    placeholder = stringResource(R.string.server_address_hint),
                     isPassword = false
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 LoginInput(
                     value = username,
                     onValueChange = onUsernameChange,
-                    placeholder = "用户名",
+                    placeholder = stringResource(R.string.username),
                     isPassword = false
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 LoginInput(
                     value = password,
                     onValueChange = onPasswordChange,
-                    placeholder = "密码",
+                    placeholder = stringResource(R.string.password),
                     isPassword = true
                 )
             }
@@ -592,7 +593,7 @@ fun LoginForm(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "登 录",
+                    stringResource(R.string.login_button),
                     style = HoneyBead.button,
                     color = p.canvas,
                 )
@@ -706,7 +707,7 @@ fun LoginInput(
                     Icons.Filled.Visibility
                 else Icons.Filled.VisibilityOff
 
-                val description = if (passwordVisible) "隐藏密码" else "显示密码"
+                val description = if (passwordVisible) stringResource(R.string.cd_hide_password) else stringResource(R.string.cd_show_password)
 
                 IconButton(onClick = { passwordVisible = !passwordVisible }) {
                     Icon(imageVector = image, contentDescription = description, tint = contentColor.copy(alpha = 0.4f))

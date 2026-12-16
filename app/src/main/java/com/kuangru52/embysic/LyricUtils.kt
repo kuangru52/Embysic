@@ -16,8 +16,8 @@ import kotlin.math.abs
  * 注意：虽然名字叫 LyricUtils，但它承担了搜索结果（歌词、封面）与当前歌曲的【元数据匹配】核心逻辑。
  */
 object LyricUtils {
-    // 内存缓存歌词，供全局（手机/平板）共享
-    val lyricsCache: MutableMap<String, List<LrcLine>> = mutableMapOf()
+    // 内存缓存歌词（最近 8 首），供全局（手机/平板）共享；有上限，长播一整天也不会把内存吃满
+    val lyricsCache = object : android.util.LruCache<String, List<LrcLine>>(8) {}
 
     suspend fun fetchNeteaseMetadata(
         context: Context,
@@ -70,9 +70,9 @@ object LyricUtils {
                     mainLyrics
                 }
 
-                val finalLines = listOf(LrcLine(-1, "来源: 网易云音乐")) + lyrics
+                val finalLines = listOf(LrcLine(-1, context.getString(R.string.source_netease))) + lyrics
 
-                lyricsCache[itemId] = finalLines
+                lyricsCache.put(itemId, finalLines)
                 context.getSharedPreferences("lyrics_disk_cache", Context.MODE_PRIVATE).edit {
                     putString(itemId, Gson().toJson(finalLines))
                 }

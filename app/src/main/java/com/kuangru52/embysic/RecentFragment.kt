@@ -174,7 +174,7 @@ class RecentFragment : Fragment() {
                     listContainer?.applyCollapsingHeaderInset(statusTopInsetPx, collapseValue)
                 }
                 HoneyScreenHeader(
-                    title = "最近播放",
+                    title = getString(R.string.recent_title),
                     isDark = fgIsDark,
                     collapse = headerCollapseAnim.value,
                     onRecordClick = {
@@ -257,7 +257,7 @@ class RecentFragment : Fragment() {
             controller.prepare()
             controller.play()
             (activity as? HomeActivity)?.showPlayer()
-            Toast.makeText(ctx, "已清空队列并播放：${item.Name}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, ctx.getString(R.string.queue_cleared_playing, item.Name), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -315,8 +315,8 @@ class RecentFragment : Fragment() {
 
     private fun confirmDelete(item: EmbyItem) {
         confirmRequest.value = ConfirmRequest(
-            title = "确认删除",
-            message = "确定要从媒体库中永久删除 \"${item.Name}\" 吗？此操作不可恢复。",
+            title = getString(R.string.confirm_delete),
+            message = getString(R.string.delete_msg, item.Name),
         ) { deleteItem(item) }
     }
 
@@ -325,11 +325,11 @@ class RecentFragment : Fragment() {
         lifecycleScope.launch {
             try {
                 service.deleteItem(item.Id, authHeader)
-                Toast.makeText(context, "已删除: ${item.Name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, getString(R.string.deleted_success, item.Name), Toast.LENGTH_SHORT).show()
                 loadRecentItems()
             } catch (e: Exception) {
                 Log.e("RecentFragment", "Error deleting item", e)
-                Toast.makeText(context, "删除失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, getString(R.string.delete_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
             }
         }
     }

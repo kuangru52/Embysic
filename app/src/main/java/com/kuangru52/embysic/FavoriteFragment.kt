@@ -35,6 +35,11 @@ import kotlinx.coroutines.launch
 @UnstableApi
 class FavoriteFragment : Fragment() {
 
+    private companion object {
+        // 收藏列表每次拉取的条数
+        const val PAGE_SIZE = 100
+    }
+
     override fun onCreateAnimation(transit: Int, enter: Boolean, nextAnim: Int): Animation? {
         if ((activity as? HomeActivity)?.isSwipingBack == true) {
             return object : Animation() {}.apply { duration = 0 }
@@ -58,6 +63,11 @@ class FavoriteFragment : Fragment() {
     private lateinit var progressBar: ProgressBar
     private lateinit var adapter: LibraryAdapter
     private var apiService: EmbyApiService? = null
+
+    // 分页状态
+    private var loadedItems: List<EmbyItem> = emptyList()
+    private var isLoadingMore = false
+    private var hasMore = true
     
     private var serverUrl: String = ""
     private var accessToken: String = ""
@@ -166,7 +176,7 @@ class FavoriteFragment : Fragment() {
                     listContainer?.applyCollapsingHeaderInset(statusTopInsetPx, collapseValue)
                 }
                 HoneyScreenHeader(
-                    title = "我的收藏",
+                    title = getString(R.string.favorite_title),
                     isDark = fgIsDark,
                     collapse = headerCollapseAnim.value,
                     onRecordClick = {
@@ -217,6 +227,16 @@ class FavoriteFragment : Fragment() {
         recyclerView.layoutManager = LinearLayoutManager(context)
         recyclerView.adapter = adapter
         recyclerView.bindCollapsingHeader(headerCollapse)
+        // 滚到离底部还有 8 行时补下一页，收藏几千首也不会一次性全拉
+        recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                if (dy <= 0 || isLoadingMore || !hasMore) return
+                val lm = rv.layoutManager as? LinearLayoutManager ?: return
+                if (lm.findLastVisibleItemPosition() >= loadedItems.size - 8) {
+                    loadFavoritePage(append = true)
+                }
+            }
+        })
     }
 
     private fun loadFavoriteItems() {
@@ -226,6 +246,7 @@ class FavoriteFragment : Fragment() {
         MemoryCache.favoriteItems?.let { cached ->
             if (cached.isNotEmpty()) {
                 val ctx = context ?: return@let
+                loadedItems = cached
                 if (::adapter.isInitialized) {
                     adapter.submitList(cached, ctx)
                 }
@@ -237,6 +258,17 @@ class FavoriteFragment : Fragment() {
             progressBar.visibility = View.VISIBLE
         }
 
+        // 2. 重新拉第一页（内存里那份可能已经过期）
+        loadedItems = emptyList()
+        hasMore = true
+        loadFavoritePage(append = false)
+    }
+
+    private fun loadFavoritePage(append: Boolean) {
+        if (isLoadingMore || (!hasMore && append)) return
+        isLoadingMore = true
+        val requestStart = if (append) loadedItems.size else 0
+
         lifecycleScope.launch {
             try {
                 val response = apiService?.getItems(
@@ -245,20 +277,29 @@ class FavoriteFragment : Fragment() {
                     recursive = true,
                     sortBy = "SortName",
                     filters = "IsFavorite",
+                    startIndex = requestStart,
+                    limit = PAGE_SIZE,
                     auth = authHeader,
                 )
-                val allItems = response?.Items ?: emptyList()
-                val favoriteItems = allItems.filter { it.UserData?.IsFavorite == true }
-                MemoryCache.favoriteItems = favoriteItems
+                val pageItems = response?.Items?.filter { it.UserData?.IsFavorite == true } ?: emptyList()
+                val total = response?.TotalRecordCount ?: 0
+
+                val merged = if (requestStart == 0) pageItems else loadedItems + pageItems
+                loadedItems = merged
+                hasMore = pageItems.isNotEmpty() && (total > 0 && merged.size < total || pageItems.size >= PAGE_SIZE)
+                MemoryCache.favoriteItems = merged
 
                 val ctx = context ?: return@launch
                 if (!::adapter.isInitialized) return@launch
-                adapter.submitList(favoriteItems, ctx)
-                updatePlaybackState((activity as? HomeActivity)?.mediaController?.currentMediaItem)
+                adapter.submitList(merged, ctx)
+                if (!append) {
+                    updatePlaybackState((activity as? HomeActivity)?.mediaController?.currentMediaItem)
+                }
             } catch (e: Exception) {
                 Log.e("FavoriteFragment", "Error loading favorites", e)
             } finally {
-                if (::progressBar.isInitialized) progressBar.visibility = View.GONE
+                isLoadingMore = false
+                if (!append && ::progressBar.isInitialized) progressBar.visibility = View.GONE
             }
         }
     }
@@ -292,11 +333,11 @@ class FavoriteFragment : Fragment() {
         lifecycleScope.launch {
             try {
                 service.unmarkFavorite(userId, item.Id, authHeader)
-                Toast.makeText(context, "已取消收藏: ${item.Name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, getString(R.string.unfavorited_named, item.Name), Toast.LENGTH_SHORT).show()
                 loadFavoriteItems()
             } catch (e: Exception) {
                 Log.e("FavoriteFragment", "Error removing favorite", e)
-                Toast.makeText(context, "操作失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, getString(R.string.operation_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
             }
         }
     }

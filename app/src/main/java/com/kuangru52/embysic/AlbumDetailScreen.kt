@@ -41,13 +41,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,7 +115,7 @@ fun AlbumDetailScreen(
 
             item {
                 Text(
-                    text = "曲目",
+                    text = stringResource(R.string.tracks),
                     style = HoneyBead.section,
                     color = p.ink,
                     modifier = Modifier.padding(
@@ -176,7 +179,7 @@ private fun AlbumTopBar(
         IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "返回",
+                contentDescription = stringResource(R.string.cd_back),
                 tint = p.ink,
                 modifier = Modifier.size(24.dp),
             )
@@ -225,7 +228,7 @@ private fun AlbumHeader(
         Spacer(Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = "专辑", style = HoneyBead.eyebrow, color = p.ink.copy(alpha = 0.62f))
+            Text(text = stringResource(R.string.kind_album), style = HoneyBead.eyebrow, color = p.ink.copy(alpha = 0.62f))
             Spacer(Modifier.height(2.dp))
             Text(
                 text = title,
@@ -248,7 +251,7 @@ private fun AlbumHeader(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "$trackCount 首 · $totalMin 分钟",
+                text = stringResource(R.string.album_stats, trackCount, totalMin),
                 style = HoneyBead.meta,
                 color = p.ink.copy(alpha = 0.55f),
             )
@@ -283,7 +286,7 @@ private fun AlbumActions(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         AlbumActionButton(
-            label = "全部播放",
+            label = stringResource(R.string.play_all),
             active = selected == 0,
             modifier = Modifier.weight(1f),
             onClick = {
@@ -299,7 +302,7 @@ private fun AlbumActions(
         }
 
         AlbumActionButton(
-            label = "随机播放",
+            label = stringResource(R.string.shuffle),
             active = selected == 1,
             modifier = Modifier.weight(1f),
             onClick = {
@@ -471,7 +474,7 @@ private fun AlbumTrackRow(
                     shape = HoneyBead.buttonShape,
                 ) {
                     Text(
-                        text = "删除",
+                        text = stringResource(R.string.delete),
                         fontSize = 13.sp,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,

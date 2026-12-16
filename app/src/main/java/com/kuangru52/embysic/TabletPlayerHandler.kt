@@ -173,7 +173,7 @@ class TabletPlayerHandler(
             val currentItem = controller.currentMediaItem ?: return@setOnClickListener
             val extras = currentItem.mediaMetadata.extras ?: return@setOnClickListener
             val artistId = extras.getString("artist_id")
-            val artistName = currentItem.mediaMetadata.artist?.toString() ?: "歌手"
+            val artistName = currentItem.mediaMetadata.artist?.toString() ?: activity.getString(R.string.artists_title)
 
             if (artistId != null) {
                 (activity as? HomeActivity)?.let { activity ->
@@ -348,7 +348,7 @@ class TabletPlayerHandler(
                 try {
                     val type = object : com.google.gson.reflect.TypeToken<List<LrcLine>>() {}.type
                     val diskLines: List<LrcLine> = com.google.gson.Gson().fromJson(cachedJson, type)
-                    LyricUtils.lyricsCache[itemId] = diskLines
+                    LyricUtils.lyricsCache.put(itemId, diskLines)
                     diskLines
                 } catch (_: Exception) { null }
             } else null
@@ -376,7 +376,7 @@ class TabletPlayerHandler(
             )
 
             if (embyLines.isNotEmpty()) {
-                LyricUtils.lyricsCache[itemId] = embyLines
+                LyricUtils.lyricsCache.put(itemId, embyLines)
                 activity.getSharedPreferences("lyrics_disk_cache", Context.MODE_PRIVATE).edit {
                     putString(itemId, com.google.gson.Gson().toJson(embyLines))
                 }
@@ -424,10 +424,10 @@ class TabletPlayerHandler(
     private fun updateAudioQuality(item: MediaItem) {
         val extras = item.mediaMetadata.extras ?: return
         val isDark = (activity as? HomeActivity)?.isDarkForce() ?: true
-        val codec = extras.getString("codec", "未知")
+        val codec = extras.getString("codec", activity.getString(R.string.unknown_codec))
         val bitrate = extras.getInt("bitrate", 0) / 1000
         val isTranscoding = extras.getBoolean("is_transcoding", false)
-        val qualityText = if (!isTranscoding) "⚠️ 源码播放 $codec ${bitrate}kbps" else "正在转码 $codec ${bitrate}kbps"
+        val qualityText = if (!isTranscoding) activity.getString(R.string.source_playback, codec, bitrate) else activity.getString(R.string.transcoding, codec, bitrate)
         tvAudioQuality?.apply {
             text = qualityText
             setTextColor(

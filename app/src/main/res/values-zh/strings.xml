@@ -59,7 +59,7 @@
     <string name="shuffle">随机播放</string>
     <string name="shuffle_off">关闭随机</string>
     <string name="repeat_off">顺序播放</string>
-    <string name="queue_cleared_playing">已清空队列并播放：％1$s</string>
+    <string name="queue_cleared_playing">已清空队列并播放：%1$s</string>
 
     <!-- 设置 -->
     <string name="title_settings">设置</string>
@@ -91,5 +91,118 @@
     <string name="dev_mode_disabled">已关闭开发者模式</string>
     <string name="dev_mode_clicks_remaining">还需点击 %1$d 次进入开发者模式</string>
     <string name="update_available">可更新</string>
-    <string name="settings_migrated">设置项已迁移为自动优化</string>
+    <string name="settings_migrated">设置项已自动优化</string>
+
+    <!-- 内容描述 -->
+    <string name="cd_back">返回</string>
+    <string name="cd_favorite">收藏</string>
+    <string name="cd_shuffle">随机播放</string>
+    <string name="cd_repeat_mode">循环模式</string>
+    <string name="cd_play_mode">播放模式</string>
+    <string name="cd_previous">上一首</string>
+    <string name="cd_next">下一首</string>
+    <string name="cd_play_pause">播放暂停</string>
+    <string name="cd_show_password">显示密码</string>
+    <string name="cd_hide_password">隐藏密码</string>
+
+    <!-- 播放器补充 -->
+    <string name="unknown_codec">未知</string>
+
+    <!-- 搜索 -->
+    <string name="frequently_played">经常播放</string>
+    <string name="loading_latest_music">正在取服务器上的最新音乐…</string>
+    <string name="loading_recent_plays">正在取服务器上的播放记录…</string>
+    <string name="no_content_on_server">服务器上暂时没有可显示的内容</string>
+    <string name="no_play_history">还没有播放记录</string>
+    <string name="search_empty_hint">输入歌名、歌手或专辑，或者先在「曲库」里逛逛。</string>
+    <string name="unknown_album">未知专辑</string>
+    <string name="kind_album">专辑</string>
+    <string name="kind_artist">艺人</string>
+    <string name="kind_folder">文件夹</string>
+    <string name="kind_hierarchy">层级</string>
+    <string name="kind_with_count">%1$s · %2$d 首</string>
+    <string name="scanning">扫描中…</string>
+    <string name="refresh_library">刷新媒体库</string>
+    <string name="scan_complete">扫描完成</string>
+    <string name="scan_failed_no_server">扫描失败: 未连接服务器</string>
+    <string name="scan_failed">扫描失败: %1$s</string>
+
+    <!-- 标题 -->
+    <string name="library_title">音乐库</string>
+    <string name="recent_title">最近播放</string>
+    <string name="favorite_title">我的收藏</string>
+    <string name="unfavorited_named">已取消收藏: %1$s</string>
+    <string name="operation_failed">操作失败: %1$s</string>
+
+    <!-- 登录 -->
+    <string name="login_error_code">错误码: %1$d %2$s</string>
+    <string name="server_error">服务器返回错误</string>
+    <string name="connect_failed">连接失败: %1$s</string>
+    <string name="login_tagline">重新爱上音乐！</string>
+    <string name="login_after_hint">登录后开启音乐之旅</string>
+    <string name="login_feature_1">听你想听的音乐</string>
+
+    <!-- Liquid Glass 调试 -->
+    <string name="saved_dock_glass">已保存底栏 Liquid Glass 参数</string>
+    <string name="saved_search_glass">已保存搜索框 Liquid Glass 参数</string>
+
+    <!-- 关于与赞赏 -->
+    <string name="cannot_open_link">无法打开链接</string>
+    <string name="qq_not_installed">未检测到 QQ，或无法打开链接</string>
+    <string name="wechat_code_saved">收款码已保存至相册，请打开微信扫码</string>
+    <string name="save_failed">保存失败</string>
+    <string name="alipay_not_installed">未检测到支付宝，请安装后重试</string>
+    <string name="alipay_jump_failed">跳转失败，请手动打开支付宝</string>
+    <string name="support_eyebrow">支持</string>
+    <string name="support_title">捐赠</string>
+    <string name="donate_body_1">愿 Embysic 能在你忙碌的生活里，点亮片刻温暖的时光。</string>
+    <string name="donate_body_2">我用彻夜未眠的满腔热血，希望能换你一杯咖啡的赞赏。</string>
+    <string name="donate_body_3">捐赠全凭自愿，不捐赠也不会影响任何功能使用。</string>
+    <string name="donate_alipay">支付宝捐赠</string>
+    <string name="donate_wechat">微信捐赠</string>
+    <string name="donate_wechat_hint">微信捐赠会把收款码存进相册，打开微信扫一扫即可。</string>
+    <string name="community_section">社群</string>
+    <string name="qq_group_title">QQ 交流群</string>
+    <string name="qq_group_meta">群号 1027610757 · 点这里加入</string>
+    <string name="donate_footer">愿每一段旋律，都能治愈平凡日常，让你重新爱上音乐。</string>
+    <string name="storage_section">存储</string>
+    <string name="cache_usage">缓存占用</string>
+    <string name="cache_calculating">正在统计…</string>
+    <string name="cache_clearing">正在清理…</string>
+
+    <!-- 专辑详情 -->
+    <string name="tracks">曲目</string>
+    <string name="play_all">全部播放</string>
+    <string name="album_stats">%1$d 首 · %2$d 分钟</string>
+    <string name="delete">删除</string>
+    <string name="artists_title">歌手</string>
+    <string name="cd_up_one_level">返回上一级</string>
+    <string name="cd_favorited">已收藏</string>
+
+    <!-- 更新弹窗 -->
+    <string name="new_version_found">发现新版本</string>
+    <string name="current_to_latest">当前 v%1$s → 最新 %2$s</string>
+    <string name="later">稍后</string>
+    <string name="update_now">立即更新</string>
+    <string name="cd_reset">重置</string>
+    <string name="cd_save">保存</string>
+    <string name="cd_close">关闭</string>
+
+    <!-- 通知栏 -->
+    <string name="seek_back_10">快退 10 秒</string>
+    <string name="seek_forward_10">快进 10 秒</string>
+
+    <!-- 主题色名称 -->
+    <string name="accent_amber">蜂蜜</string>
+    <string name="accent_peach">蜜桃</string>
+    <string name="accent_berry">莓果</string>
+    <string name="accent_rose">玫瑰</string>
+    <string name="accent_dusk">暮紫</string>
+    <string name="accent_indigo">靛青</string>
+    <string name="accent_lake">湖蓝</string>
+    <string name="accent_turquoise">松石</string>
+    <string name="accent_sprout">芽绿</string>
+    <string name="accent_sand">沙棕</string>
+    <string name="accent_graphite">石墨</string>
+    <string name="accent_emby">Emby 绿</string>
 </resources>

@@ -110,7 +110,7 @@ class DonationActivity : ComponentActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
         } catch (_: Exception) {
-            Toast.makeText(this, "无法打开链接", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.cannot_open_link), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -133,7 +133,7 @@ class DonationActivity : ComponentActivity() {
             val intent = Intent(Intent.ACTION_VIEW, telegramUrl.toUri())
             startActivity(intent)
         } catch (_: Exception) {
-            Toast.makeText(this, "无法打开链接", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.cannot_open_link), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -148,7 +148,7 @@ class DonationActivity : ComponentActivity() {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
         } catch (_: Exception) {
-            Toast.makeText(this, "未检测到 QQ，或无法打开链接", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.qq_not_installed), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -183,13 +183,13 @@ class DonationActivity : ComponentActivity() {
                     }
 
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(this@DonationActivity, "收款码已保存至相册，请打开微信扫码", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@DonationActivity, getString(R.string.wechat_code_saved), Toast.LENGTH_LONG).show()
                     }
                 } ?: throw Exception("Failed to create MediaStore entry")
 
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@DonationActivity, "保存失败", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@DonationActivity, getString(R.string.save_failed), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -208,12 +208,12 @@ class DonationActivity : ComponentActivity() {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(intent)
             } else {
-                Toast.makeText(this, "未检测到支付宝，请安装后重试", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, getString(R.string.alipay_not_installed), Toast.LENGTH_LONG).show()
                 val webIntent = Intent(Intent.ACTION_VIEW, "https://ds.alipay.com/".toUri())
                 startActivity(webIntent)
             }
         } catch (_: Exception) {
-            Toast.makeText(this, "跳转失败，请手动打开支付宝", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.alipay_jump_failed), Toast.LENGTH_SHORT).show()
         }
     }
 }

@@ -12,7 +12,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -158,13 +160,13 @@ fun GlassTuningDialog(
 
                 Row {
                     IconButton(onClick = onReset, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Refresh, contentDescription = "重置", tint = Color.White)
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.cd_reset), tint = Color.White)
                     }
                     IconButton(onClick = onSave, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Save, contentDescription = "保存", tint = Color(0xFF4CAF50))
+                        Icon(Icons.Default.Save, contentDescription = stringResource(R.string.cd_save), tint = Color(0xFF4CAF50))
                     }
                     IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.7f))
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cd_close), tint = Color.White.copy(alpha = 0.7f))
                     }
                 }
             }

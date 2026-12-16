@@ -14,16 +14,26 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 捐赠页：Honey Bead 版。
@@ -70,7 +80,7 @@ fun DonationScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回",
+                        contentDescription = stringResource(R.string.cd_back),
                         tint = p.ink,
                         modifier = Modifier.size(24.dp),
                     )
@@ -86,13 +96,13 @@ fun DonationScreen(
                     .padding(bottom = 40.dp),
             ) {
                 Text(
-                    text = "支持",
+                    text = stringResource(R.string.support_eyebrow),
                     style = HoneyBead.eyebrow,
                     color = p.ink.copy(alpha = 0.55f),
                     modifier = Modifier.padding(start = HoneyBead.margin, top = 2.dp),
                 )
                 Text(
-                    text = "捐赠",
+                    text = stringResource(R.string.support_title),
                     style = HoneyBead.display,
                     color = p.ink,
                     modifier = Modifier.padding(start = HoneyBead.margin, top = 2.dp, bottom = 18.dp),
@@ -107,14 +117,14 @@ fun DonationScreen(
                 ) {
                     Column(modifier = Modifier.padding(6.dp)) {
                         Text(
-                            text = "愿 Embysic 能在你忙碌的生活里，点亮片刻温暖的时光。",
+                            text = stringResource(R.string.donate_body_1),
                             style = HoneyBead.rowTitle,
                             color = p.text,
                             lineHeight = 24.sp,
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = "我用彻夜未眠的满腔热血，希望能换你一杯咖啡的赞赏。",
+                            text = stringResource(R.string.donate_body_2),
                             style = HoneyBead.meta.copy(fontSize = 14.sp),
                             color = p.secondary,
                             lineHeight = 22.sp,
@@ -123,7 +133,7 @@ fun DonationScreen(
                         HoneyHairline(isDark = isDark)
                         Spacer(Modifier.height(HoneyBead.columnGap))
                         Text(
-                            text = "捐赠全凭自愿，不捐赠也不会影响任何功能使用。",
+                            text = stringResource(R.string.donate_body_3),
                             style = HoneyBead.meta.copy(fontSize = 14.sp),
                             color = p.secondary,
                             lineHeight = 22.sp,
@@ -142,7 +152,7 @@ fun DonationScreen(
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         HoneyPrimaryButton(
-                            text = "支付宝捐赠",
+                            text = stringResource(R.string.donate_alipay),
                             onClick = onAlipayClick,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -158,7 +168,7 @@ fun DonationScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "微信捐赠",
+                            text = stringResource(R.string.donate_wechat),
                             style = HoneyBead.button,
                             color = p.ink,
                         )
@@ -167,14 +177,14 @@ fun DonationScreen(
 
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "微信捐赠会把收款码存进相册，打开微信扫一扫即可。",
+                    text = stringResource(R.string.donate_wechat_hint),
                     style = HoneyBead.meta.copy(fontSize = 12.sp),
                     color = p.tertiary,
                     modifier = Modifier.padding(horizontal = HoneyBead.margin),
                 )
 
                 Spacer(Modifier.height(HoneyBead.sectionGap))
-                HoneySectionHeader(title = "社群", isDark = isDark)
+                HoneySectionHeader(title = stringResource(R.string.community_section), isDark = isDark)
 
                 Row(
                     modifier = Modifier
@@ -182,8 +192,8 @@ fun DonationScreen(
                         .padding(horizontal = HoneyBead.margin),
                 ) {
                     CommunityTile(
-                        title = "QQ 交流群",
-                        meta = "群号 1027610757 · 点这里加入",
+                        title = stringResource(R.string.qq_group_title),
+                        meta = stringResource(R.string.qq_group_meta),
                         isDark = isDark,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = onQQClick,
@@ -191,8 +201,13 @@ fun DonationScreen(
                 }
 
                 Spacer(Modifier.height(HoneyBead.sectionGap))
+                HoneySectionHeader(title = stringResource(R.string.storage_section), isDark = isDark)
+
+                CacheRow(isDark = isDark)
+
+                Spacer(Modifier.height(HoneyBead.sectionGap))
                 Text(
-                    text = "愿每一段旋律，都能治愈平凡日常，让你重新爱上音乐。",
+                    text = stringResource(R.string.donate_footer),
                     style = HoneyBead.meta.copy(fontSize = 13.sp),
                     color = p.tertiary,
                     modifier = Modifier.padding(horizontal = HoneyBead.margin),
@@ -221,7 +236,7 @@ fun DonationScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "可更新",
+                                text = stringResource(R.string.update_available),
                                 style = HoneyBead.meta.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                                 color = Color.White,
                             )
@@ -268,4 +283,87 @@ private fun CommunityTile(
         Spacer(Modifier.height(4.dp))
         Text(text = meta, style = HoneyBead.meta, color = p.secondary, maxLines = 1)
     }
+}
+
+/** 缓存占用 + 一键清理。封面图和 Coil 图片缓存都在 cacheDir 里，清掉后会自动重新拉。 */
+@Composable
+private fun CacheRow(isDark: Boolean) {
+    val context = LocalContext.current
+    val p = HoneyBead.of(isDark)
+    val scope = rememberCoroutineScope()
+    var cacheText by remember { mutableStateOf("") }
+    var isClearing by remember { mutableStateOf(false) }
+    var refreshKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(refreshKey) {
+        cacheText = withContext(Dispatchers.IO) { formatCacheSize(cacheSizeBytes(context)) }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = HoneyBead.margin)
+            .clip(HoneyBead.cardShape)
+            .background(p.surface)
+            .padding(horizontal = HoneyBead.margin, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = stringResource(R.string.cache_usage), style = HoneyBead.rowTitle, color = p.ink)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (isClearing) stringResource(R.string.cache_clearing) else cacheText,
+                style = HoneyBead.meta,
+                color = p.secondary,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(p.tile)
+                .clickable(enabled = !isClearing) {
+                    isClearing = true
+                    scope.launch {
+                        withContext(Dispatchers.IO) { clearAppCache(context) }
+                        isClearing = false
+                        refreshKey++
+                    }
+                }
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.clear),
+                style = HoneyBead.button.copy(fontSize = 13.sp),
+                color = p.ink,
+            )
+        }
+    }
+}
+
+private fun cacheSizeBytes(context: android.content.Context): Long {
+    fun sizeOf(dir: java.io.File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        var total = 0L
+        dir.listFiles()?.forEach { file ->
+            total += if (file.isDirectory) sizeOf(file) else file.length()
+        }
+        return total
+    }
+    return sizeOf(context.cacheDir) + sizeOf(context.externalCacheDir)
+}
+
+private fun clearAppCache(context: android.content.Context) {
+    listOf(context.cacheDir, context.externalCacheDir).forEach { dir ->
+        dir?.listFiles()?.forEach { child ->
+            runCatching { child.deleteRecursively() }
+        }
+    }
+}
+
+private fun formatCacheSize(bytes: Long): String = when {
+    bytes >= (1L shl 30) -> String.format(java.util.Locale.getDefault(), "%.1f GB", bytes / 1073741824.0)
+    bytes >= (1L shl 20) -> String.format(java.util.Locale.getDefault(), "%.1f MB", bytes / 1048576.0)
+    bytes >= 1024L -> String.format(java.util.Locale.getDefault(), "%.0f KB", bytes / 1024.0)
+    else -> "$bytes B"
 }

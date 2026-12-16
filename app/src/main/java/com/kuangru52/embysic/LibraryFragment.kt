@@ -83,7 +83,7 @@ class LibraryFragment : Fragment() {
     private val confirmRequest = androidx.compose.runtime.mutableStateOf<ConfirmRequest?>(null)
 
     /** Honey Bead 头部标题（当前层级名），Compose 可观察 */
-    private val headerTitle = androidx.compose.runtime.mutableStateOf("音乐库")
+    private val headerTitle = androidx.compose.runtime.mutableStateOf("")
 
     // 专辑模式（最后一个文件夹里只有曲目时整页换成专辑详情）
     private val albumMode = androidx.compose.runtime.mutableStateOf(false)
@@ -272,11 +272,11 @@ class LibraryFragment : Fragment() {
                             locateAndLoadParent(targetItemId)
                         } else if (albumId != null) {
                             // 从播放页点「歌手 - 专辑」进来：直接落在这张专辑的专辑页
-                            loadItems(albumId, albumName ?: "专辑")
+                            loadItems(albumId, albumName ?: getString(R.string.kind_album))
                         } else if (artistId != null) {
-                            loadItems(artistId, artistName ?: "层级")
+                            loadItems(artistId, artistName ?: getString(R.string.kind_hierarchy))
                         } else {
-                            loadItems(null, "音乐库")
+                            loadItems(null, getString(R.string.library_title))
                         }
 
                         swipeBack
@@ -362,12 +362,12 @@ class LibraryFragment : Fragment() {
                 val parentId = item.ParentId
                 if (parentId != null) {
                     // 2. 加载父文件夹内容
-                    loadItems(parentId, "所在目录")
+                    loadItems(parentId, getString(R.string.kind_folder))
                 } else {
-                    loadItems(null, "音乐库")
+                    loadItems(null, getString(R.string.library_title))
                 }
             } catch (_: Exception) {
-                loadItems(null, "音乐库")
+                loadItems(null, getString(R.string.library_title))
             } finally {
                 progressBar.visibility = View.GONE
             }
@@ -426,7 +426,7 @@ class LibraryFragment : Fragment() {
                             // 目录路径逐层累加，专辑页那行小字不用文件夹名冒充专辑名
                             putString(
                                 "folder_path",
-                                listOf(folderPath.ifBlank { "音乐库" }, item.Name).joinToString(" / "),
+                                listOf(folderPath.ifBlank { getString(R.string.library_title) }, item.Name).joinToString(" / "),
                             )
                         }
                     }
@@ -475,7 +475,7 @@ class LibraryFragment : Fragment() {
             adapter.setSelectionMode(enabled = false)
             val artistId = arguments?.getString("artist_id")
             val artistName = arguments?.getString("artist_name")
-            loadItems(artistId, artistName ?: "层级")
+            loadItems(artistId, artistName ?: getString(R.string.kind_hierarchy))
         }
     }
 
@@ -495,9 +495,9 @@ class LibraryFragment : Fragment() {
                 // 刷新当前列表
                 val artistId = arguments?.getString("artist_id")
                 val artistName = arguments?.getString("artist_name")
-                loadItems(artistId, artistName ?: "层级")
+                loadItems(artistId, artistName ?: getString(R.string.kind_hierarchy))
             } catch (e: Exception) {
-                Toast.makeText(context, "删除失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, getString(R.string.delete_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
                 Log.e("LibraryFragment", "Delete error", e)
             }
         }

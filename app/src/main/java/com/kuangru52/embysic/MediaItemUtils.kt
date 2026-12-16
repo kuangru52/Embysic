@@ -227,7 +227,10 @@ object MediaItemUtils {
         // primaryImageUrl 在没有图时也会退到 ParentId 拼一个 404 地址，所以先用 hasPrimaryImage() 判真伪，
         // 免得播放页/迷你条拿到一个永远加载失败的地址后彻底不去网上补封面。
         val hasEmbyArt = song.hasPrimaryImage()
-        val artworkUrl = if (hasEmbyArt) song.primaryImageUrl(serverUrl, accessToken, 600) else null
+        // 候选按可信度排队：自己的图 → 服务端标注的继承图 → 专辑图 → 父文件夹图。
+        // 单张地址猜不准（空壳专辑会 404），播放页/迷你条/通知栏拿到列表后逐张试。
+        val artCandidates = song.primaryImageCandidates(serverUrl, accessToken, 600)
+        val artworkUrl = if (hasEmbyArt) artCandidates.firstOrNull() else null
 
         val source = song.MediaSources?.firstOrNull()
         val mimeType: String? = if (forceDirect) {
@@ -267,6 +270,7 @@ object MediaItemUtils {
             val artistId = song.ArtistItems?.firstOrNull()?.Id ?: song.AlbumArtists?.firstOrNull()?.Id
             putString("artist_id", artistId)
             putString("image_url", artworkUrl ?: "")
+            putStringArrayList("image_candidates", ArrayList(artCandidates))
         }
 
         val metadataBuilder = existingMetadata?.buildUpon() ?: MediaMetadata.Builder()

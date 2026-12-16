@@ -304,8 +304,8 @@ class TabletPlayerHandler(
         val cachedCover = CoverResolver.coverFile(activity, itemId).takeIf { it.exists() }
 
         val imageModel: Any? = when {
-            hasEmbyArt -> imageUrl
             cachedCover != null -> cachedCover
+            hasEmbyArt -> imageUrl
             else -> null
         }
         if (imageModel != null) {
@@ -316,15 +316,18 @@ class TabletPlayerHandler(
                 addHeader("X-Emby-Authorization", "MediaBrowser Token=\"$accessToken\"")
             }
         }
-        if (!hasEmbyArt && cachedCover == null) {
+        if (cachedCover == null) {
             activity.lifecycleScope.launch {
-                val ok = CoverResolver.ensure(
-                    context = activity,
-                    itemId = itemId,
-                    title = metadata.title?.toString(),
-                    artist = metadata.artist?.toString(),
-                    album = metadata.albumTitle?.toString(),
-                )
+                // 先按 Emby 候选地址逐张试，实在没有再去网易云
+                val candidates = metadata.extras?.getStringArrayList("image_candidates").orEmpty()
+                val ok = CoverResolver.ensureFromCandidates(activity, itemId, candidates) ||
+                    CoverResolver.ensure(
+                        context = activity,
+                        itemId = itemId,
+                        title = metadata.title?.toString(),
+                        artist = metadata.artist?.toString(),
+                        album = metadata.albumTitle?.toString(),
+                    )
                 if (ok) {
                     ivAlbumArt?.load(CoverResolver.coverFile(activity, itemId)) {
                         crossfade(500)
@@ -487,7 +490,19 @@ class TabletPlayerHandler(
                         val currentTag = ivAlbumArt?.getTag(R.id.ivAlbumArt)
                         val hasEmbyArt = metadata.extras?.getBoolean("has_primary_image", false) ?: false
                         val imageUrl = metadata.extras?.getString("image_url")
-                        if (hasEmbyArt && !imageUrl.isNullOrEmpty()) {
+                        val baseId = newItem.mediaId.substringBefore('_')
+                        val cached = CoverResolver.coverFile(activity, baseId).takeIf { it.exists() }
+                        // 本地缓存最可信：Emby 那个地址可能是空壳专辑的 404，不能压住真图
+                        if (cached != null) {
+                            if (currentTag != cached.path) {
+                                ivAlbumArt?.load(cached) {
+                                    crossfade(300)
+                                    listener(onSuccess = { _, _ ->
+                                        ivAlbumArt?.setTag(R.id.ivAlbumArt, cached.path)
+                                    })
+                                }
+                            }
+                        } else if (hasEmbyArt && !imageUrl.isNullOrEmpty()) {
                             if (currentTag != imageUrl) {
                                 ivAlbumArt?.load(imageUrl.toUri()) {
                                     crossfade(600)
@@ -497,22 +512,24 @@ class TabletPlayerHandler(
                                 }
                             }
                         } else {
-                            // 换到一首 Emby 没封面的歌：先清掉上一首的图，再用本地缓存/在线补
-                            val baseId = newItem.mediaId.substringBefore('_')
-                            val cached = CoverResolver.coverFile(activity, baseId).takeIf { it.exists() }
-                            ivAlbumArt?.load(cached ?: R.drawable.disk) {
+                            // 换到一首 Emby 没封面的歌：先清掉上一首的图，再用在线补
+                            ivAlbumArt?.load(R.drawable.disk) {
                                 crossfade(300)
                                 placeholder(R.drawable.disk)
                                 error(R.drawable.disk)
                             }
+                        }
+                        if (cached == null) {
                             activity.lifecycleScope.launch {
-                                val ok = CoverResolver.ensure(
-                                    context = activity,
-                                    itemId = baseId,
-                                    title = metadata.title?.toString(),
-                                    artist = metadata.artist?.toString(),
-                                    album = metadata.albumTitle?.toString(),
-                                )
+                                val candidates = metadata.extras?.getStringArrayList("image_candidates").orEmpty()
+                                val ok = CoverResolver.ensureFromCandidates(activity, baseId, candidates) ||
+                                    CoverResolver.ensure(
+                                        context = activity,
+                                        itemId = baseId,
+                                        title = metadata.title?.toString(),
+                                        artist = metadata.artist?.toString(),
+                                        album = metadata.albumTitle?.toString(),
+                                    )
                                 if (ok) {
                                     ivAlbumArt?.load(CoverResolver.coverFile(activity, baseId)) {
                                         crossfade(500)

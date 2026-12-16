@@ -37,6 +37,9 @@ object CoverResolver {
     /** 已经确认补不到图的条目，本次进程内不再重试 */
     private val failed = Collections.synchronizedSet(mutableSetOf<String>())
 
+    /** 正在按 Emby 候选地址试图的条目 */
+    private val candidatesInFlight = Collections.synchronizedSet(mutableSetOf<String>())
+
     /** 全局并发闸门：一次滚动可能几十行同时缺图，放开会把网易云打成限流 */
     private val gate = Semaphore(2)
 
@@ -115,6 +118,36 @@ object CoverResolver {
         return ensure(context, albumId, firstTrackTitle, artist, albumName, allowRetry = true)
     }
 
+    /**
+     * Emby 侧候选地址兜底。
+     *
+     * 曲目自己没有图时，图可能挂在专辑条上、也可能只是父文件夹里的 folder.jpg，
+     * 而 Emby 返回的 `AlbumPrimaryImageTag` 有时候指向一个空壳专辑（拿 tag 也 404）。
+     * 这里按可信度逐张去取，第一张真能解码的就落盘到 `covers/{itemId}.jpg`，
+     * 之后迷你条、播放页唱片、通知栏全都读同一份本地文件。
+     */
+    suspend fun ensureFromCandidates(context: Context, itemId: String, candidates: List<String>): Boolean {
+        if (itemId.isBlank() || candidates.isEmpty()) return false
+        val app = context.applicationContext
+        if (hasCover(app, itemId)) return true
+        if (!candidatesInFlight.add(itemId)) return false
+
+        return try {
+            for (url in candidates.distinct()) {
+                val bitmap = loadBitmap(app, url, neteaseSizing = false) ?: continue
+                withContext(Dispatchers.IO) { MediaItemUtils.saveCoverToFile(app, itemId, bitmap) }
+                bump()
+                return true
+            }
+            false
+        } catch (t: Throwable) {
+            Log.w(TAG, "cover candidates $itemId failed: ${t.message}")
+            false
+        } finally {
+            candidatesInFlight.remove(itemId)
+        }
+    }
+
     private suspend fun queryCover(
         context: Context,
         title: String?,
@@ -172,8 +205,9 @@ object CoverResolver {
         } == true
     }
 
-    private suspend fun loadBitmap(context: Context, url: String): Bitmap? {
-        val sized = if (url.contains("param=")) url else "$url$COVER_PARAM"
+    private suspend fun loadBitmap(context: Context, url: String, neteaseSizing: Boolean = true): Bitmap? {
+        // 网易云的图走 ?param= 缩图；Emby 的地址自己带 MaxWidth，再拼就变成两个查询参数
+        val sized = if (!neteaseSizing || url.contains("param=")) url else "$url$COVER_PARAM"
         val request = ImageRequest.Builder(context)
             .data(sized)
             .allowHardware(false)

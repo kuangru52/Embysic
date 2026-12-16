@@ -200,22 +200,28 @@ class PlaybackService : MediaSessionService() {
             return
         }
 
+        val extras = item.mediaMetadata.extras
+        val candidates = extras?.getStringArrayList("image_candidates").orEmpty()
         val embyUri = item.mediaMetadata.artworkUri
-        val hasPrimary = item.mediaMetadata.extras?.getBoolean("has_primary_image") ?: false
-        if (hasPrimary && embyUri != null) {
-            loadBitmap(embyUri, baseId)
-            return
-        }
-
-        // 走统一的补封面通道，和列表页/播放页共用同一份缓存，避免各拉一次
-        val title = item.mediaMetadata.title?.toString() ?: return
+        val title = item.mediaMetadata.title?.toString()
         val artist = item.mediaMetadata.artist?.toString().orEmpty()
         val album = item.mediaMetadata.albumTitle?.toString().orEmpty()
+
+        // Emby 的地址经常是「专辑条上挂了个 tag，但那个专辑是空壳」→ 直接 404。
+        // 所以按候选逐张试，取到就落到本地缓存，取不到再走网易云，最后才退回原地址碰碰运气。
         serviceScope.launch {
-            val ok = CoverResolver.ensure(this@PlaybackService, baseId, title, artist, album)
-            if (ok) {
+            if (CoverResolver.ensureFromCandidates(this@PlaybackService, baseId, candidates)) {
                 loadBitmap(Uri.fromFile(CoverResolver.coverFile(this@PlaybackService, baseId)), baseId)
+                return@launch
             }
+            if (!title.isNullOrEmpty()) {
+                val ok = CoverResolver.ensure(this@PlaybackService, baseId, title, artist, album)
+                if (ok) {
+                    loadBitmap(Uri.fromFile(CoverResolver.coverFile(this@PlaybackService, baseId)), baseId)
+                    return@launch
+                }
+            }
+            embyUri?.let { loadBitmap(it, baseId) }
         }
     }
 
@@ -238,9 +244,8 @@ class PlaybackService : MediaSessionService() {
         val currentUri = item.mediaMetadata.artworkUri
         if (currentUri?.scheme == "file" && currentUri.path == file.absolutePath) return
 
-        val hasPrimary = item.mediaMetadata.extras?.getBoolean("has_primary_image") ?: false
-        if (hasPrimary && currentUri != null) return
-
+        // 本地缓存里的图优先于任何远端地址：远端地址可能是 404 的空壳专辑图，
+        // 不换掉的话通知栏和锁屏会一直空着。
         loadBitmap(Uri.fromFile(file), baseId)
     }
 

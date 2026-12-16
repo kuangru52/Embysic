@@ -474,15 +474,20 @@ fun PlayerComposeScreen(
         val extraImageUrl = metadata?.extras?.getString("image_url")?.takeIf { it.isNotBlank() }
 
         LaunchedEffect(itemId, coverVersion, hasEmbyArt, artworkUri) {
-            if (itemId.isNotEmpty() && !coverFile.exists() && (!hasEmbyArt || artworkUri == null)) {
-                CoverResolver.ensure(context, itemId, title, artist, album)
+            if (itemId.isNotEmpty() && !coverFile.exists()) {
+                // 先按 Emby 的候选地址逐张试（自己/专辑/父文件夹），全都取不到再去网易云。
+                // 「服务端说有图」不再等于「这张图能显示」：空壳专辑的地址照样 404。
+                val candidates = metadata?.extras?.getStringArrayList("image_candidates").orEmpty()
+                if (!CoverResolver.ensureFromCandidates(context, itemId, candidates)) {
+                    CoverResolver.ensure(context, itemId, title, artist, album)
+                }
             }
         }
 
         val coverModel: Any? = when {
+            coverFile.exists() -> coverFile
             hasEmbyArt && artworkUri != null -> artworkUri
             hasEmbyArt && !extraImageUrl.isNullOrBlank() -> extraImageUrl
-            coverFile.exists() -> coverFile
             artworkUri != null -> artworkUri
             !extraImageUrl.isNullOrBlank() -> extraImageUrl
             else -> null

@@ -129,11 +129,14 @@ fun BottomTabs(
         }
     }
 
-    // 迷你条自己也补一次：不依赖播放页被打开过
-    LaunchedEffect(mediaId, coverVersion, hasEmbyArt) {
-        if (mediaId.isNotBlank() && localCover == null && !hasEmbyArt) {
-            CoverResolver.ensure(hostContext, mediaId, title, artist, album)
-        }
+    // 迷你条自己也补一次：不依赖播放页被打开过。
+    // 不再因为「服务端说有图」就放弃兜底——那张图可能只是空壳专辑的 404 地址。
+    LaunchedEffect(mediaId, coverVersion) {
+        if (mediaId.isBlank() || localCover != null) return@LaunchedEffect
+        val candidates = controller?.currentMediaItem?.mediaMetadata?.extras
+            ?.getStringArrayList("image_candidates").orEmpty()
+        if (CoverResolver.ensureFromCandidates(hostContext, mediaId, candidates)) return@LaunchedEffect
+        CoverResolver.ensure(hostContext, mediaId, title, artist, album)
     }
 
     DisposableEffect(controller) {
@@ -373,7 +376,9 @@ fun BottomTabsUI(
                 HoneyAlbumPoster(seed = title, isDark = effectiveIsDark)
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(if (hasEmbyArt && artworkUri != null) artworkUri else (localCover ?: artworkUri))
+                        // 本地已落盘的封面最可信（可能是 Emby 候选地址取回来的，也可能是网易云补的），
+                        // 只有本地没有时才用远端地址，避免一个 404 地址把真图挡住。
+                        .data(localCover ?: artworkUri)
                         .crossfade(enable = true)
                         .build(),
                     contentDescription = null,

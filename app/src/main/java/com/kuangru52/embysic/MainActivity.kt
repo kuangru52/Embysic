@@ -75,9 +75,11 @@ class MainActivity : AppCompatActivity() {
             androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
         )
 
-        // 设置播放模式默认值：默认源码直连（Static=true 支持 Range，进度条才能精确拖动）
-        MediaItemUtils.isForceDirectMode = getSharedPreferences("embysic_prefs", MODE_PRIVATE)
-            .getBoolean("play_force_direct", true)
+        // 播放质量：每次冷启动都回到转码播放（省流量）。
+        // 源码播放只是本次会话里的临时开关，靠播放页连点音质文案 5 次打开，不跨启动保留。
+        MediaItemUtils.isForceDirectMode = false
+        getSharedPreferences("embysic_prefs", MODE_PRIVATE)
+            .edit().putBoolean("play_force_direct", false).apply()
 
         // 随机 / 循环模式跨启动保留（与 Emby 官方客户端一致），默认不随机、不循环
         PlaybackMode.restore(this)

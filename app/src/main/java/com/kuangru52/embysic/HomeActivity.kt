@@ -584,8 +584,10 @@ class HomeActivity : AppCompatActivity() {
                 .setMediaMetadata(metadata)
                 .build()
 
+            // 只放一个占位条目撑住界面：不要 prepare()。
+            // 占位条的 URI 是假的（封面图/假音频），一 prepare 就会在网络层报错，
+            // 冷启动后第一次点播放会因为播放器还停在错误态而没有反应。
             controller.setMediaItem(localItem)
-            controller.prepare()
         }
 
         val service = apiService ?: return

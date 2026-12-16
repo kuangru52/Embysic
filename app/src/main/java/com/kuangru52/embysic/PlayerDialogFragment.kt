@@ -804,12 +804,10 @@ fun PlayerComposeScreen(
 
                         if (qualityClickCount >= 5) {
                             qualityClickCount = 0
+                            // 只在本次会话内切换：冷启动会回到转码，不写 prefs
                             MediaItemUtils.isForceDirectMode = !MediaItemUtils.isForceDirectMode
                             val currentPos = player.currentPosition
                             val prefsEdit = context.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE)
-                            prefsEdit.edit()
-                                .putBoolean("play_force_direct", MediaItemUtils.isForceDirectMode)
-                                .apply()
                             val server = prefsEdit.getString("server_url", "") ?: ""
                             val token = prefsEdit.getString("access_token", "") ?: ""
                             val uId = prefsEdit.getString("user_id", "") ?: ""

@@ -81,8 +81,11 @@ object MediaItemUtils {
         return name
     }
 
-    // 整个 App 会话期间的源码播放开关，冷启动时从 prefs 读取（默认源码直连，进度条才能精确 seek）
-    var isForceDirectMode = true
+    /**
+     * 播放质量开关：默认走服务端转码（256k AAC），省流量。
+     * 只在本次 App 会话内有效，冷启动一律回到转码；想听源码要在播放页连点音质文案 5 次。
+     */
+    var isForceDirectMode = false
 
     /**
      * 源码直连失败（比如 APE 这种 ExoPlayer 解不了的容器）时的兜底：

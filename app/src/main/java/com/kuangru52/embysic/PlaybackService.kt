@@ -43,7 +43,6 @@ class PlaybackService : MediaSessionService() {
     private val playbackReportMutex = Mutex()
     private var lastStartReportedKey: String? = null
     // 源码直连失败过的那一首，避免错误回调和转码兜底来回循环
-    private var fallbackTriedId: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -144,12 +143,25 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 // 源码直连解不了的容器（APE 等）：同一首改用服务端转码再播一次。
+                // 反过来，默认转码模式下服务端转不了码（没装 ffmpeg 之类）就退回源码直连。
                 // 从当前进度续播而不是回零——网络中途断掉再兜底时尤其明显。
                 val item = exoPlayer.currentMediaItem ?: return
-                if (fallbackTriedId == item.mediaId) return
+                // 每首歌最多兜底两次（转码↔直连各一次），避免两条链路都坏时来回打转
+                val extras = item.mediaMetadata.extras
+                val tried = extras?.getInt("fallback_count", 0) ?: 0
+                if (tried >= 2) {
+                    android.util.Log.w("PlaybackService", "give up after $tried fallbacks: ${error.errorCodeName}")
+                    return
+                }
                 val resumeMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                val fallback = MediaItemUtils.transcodeFallback(this@PlaybackService, item, resumeMs) ?: return
-                fallbackTriedId = item.mediaId
+                val wasTranscoding = extras?.getBoolean("is_transcoding", false) == true
+                val fallback = if (wasTranscoding) {
+                    MediaItemUtils.directFallback(this@PlaybackService, item, resumeMs)
+                } else {
+                    MediaItemUtils.transcodeFallback(this@PlaybackService, item, resumeMs)
+                }
+                android.util.Log.w("PlaybackService", "fallback #${tried + 1} transcoding=$wasTranscoding (${error.errorCodeName})")
+                if (fallback == null) return
                 exoPlayer.setMediaItem(fallback, resumeMs)
                 exoPlayer.prepare()
                 exoPlayer.play()

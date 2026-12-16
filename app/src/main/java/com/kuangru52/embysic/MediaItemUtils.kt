@@ -88,6 +88,14 @@ object MediaItemUtils {
     var isForceDirectMode = false
 
     /**
+     * 本次会话里转码连续失败的次数。服务端没装 ffmpeg 或压不动某些文件时，
+     * 每首歌都先试转码再兜底会多等好几秒；连着失败两次之后，本次会话直接走源码，
+     * 不再每次都先撞一遍错误（冷启动会重置，仍然优先省流）。
+     */
+    @Volatile
+    var transcodeFailCount = 0
+
+    /**
      * 源码直连失败（比如 APE 这种 ExoPlayer 解不了的容器）时的兜底：
      * 用同一首歌的信息重建一个转码 MediaItem，让服务端现转 an AAC 流。
      */
@@ -120,11 +128,54 @@ object MediaItemUtils {
 
         val newExtras = Bundle(extras).apply {
             putString("play_session_id", sessionId)
+            putInt("fallback_count", extras.getInt("fallback_count", 0) + 1)
             putString("codec", "AAC")
             putInt("bitrate", 256000)
             putBoolean("is_transcoding", true)
             putLong("real_start_ms", startMs)
         }
+
+        return item.buildUpon()
+            .setUri(url.toUri())
+            .setMimeType(null)
+            .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(newExtras).build())
+            .build()
+    }
+
+    /**
+     * 转码失败（服务端没装 ffmpeg、转码被拒、码率不被接受等）时的反向兜底：
+     * 同一首改成源码直连，从当前进度接着播。默认播放策略是转码，所以没有这层兜底时
+     * 只要服务端转不了码，点播放就是一句 Source error，彻底放不出声。
+     */
+    fun directFallback(context: Context, item: MediaItem, startMs: Long = 0L): MediaItem? {
+        val extras = item.mediaMetadata.extras ?: return null
+        if (!extras.getBoolean("is_transcoding", false)) return null
+        val itemId = extras.getString("item_id") ?: return null
+        val mediaSourceId = extras.getString("media_source_id") ?: itemId
+        val sessionId = extras.getString("play_session_id")
+            ?: UUID.randomUUID().toString().replace("-", "")
+
+        val prefs = context.getSharedPreferences("embysic_prefs", Context.MODE_PRIVATE)
+        val server = prefs.getString("server_url", "") ?: return null
+        val token = prefs.getString("access_token", "") ?: return null
+        if (server.isBlank() || token.isBlank()) return null
+
+        val baseUrl = if (server.endsWith("/")) server else "$server/"
+        val url = "${baseUrl}emby/Audio/$itemId/stream?api_key=$token" +
+                "&Static=true" +
+                "&MediaSourceId=$mediaSourceId" +
+                "&PlaySessionId=$sessionId" +
+                if (startMs > 0) "&StartPositionTicks=${startMs * 10000}" else ""
+
+        val newExtras = Bundle(extras).apply {
+            putInt("fallback_count", extras.getInt("fallback_count", 0) + 1)
+            putBoolean("is_transcoding", false)
+            putLong("real_start_ms", startMs)
+            // 音质文案要跟着换回源码的真实容器，别还挂着转码时写下的 AAC 256kbps
+            putString("codec", extras.getString("source_container").orEmpty().ifBlank { "SOURCE" }.uppercase())
+            putInt("bitrate", 0)
+        }
+        transcodeFailCount += 1
 
         return item.buildUpon()
             .setUri(url.toUri())
@@ -143,7 +194,7 @@ object MediaItemUtils {
         userId: String,
         startMs: Long = 0L,
         endMs: Long = 0L,
-        forceDirect: Boolean = isForceDirectMode,
+        forceDirect: Boolean = isForceDirectMode || transcodeFailCount >= 2,
         overrideSessionId: String? = null,
         existingMetadata: MediaMetadata? = null,
     ): MediaItem {
@@ -204,6 +255,7 @@ object MediaItemUtils {
             val codec = if (forceDirect) (source?.Container ?: "Source") else "AAC"
             val bitrate = if (forceDirect) (source?.Bitrate ?: 0) else 256000
             putString("codec", codec.uppercase())
+            putString("source_container", source?.Container ?: "")
             putInt("bitrate", bitrate)
             putBoolean("is_transcoding", !forceDirect)
             putBoolean("is_favorite", song.UserData?.IsFavorite ?: false)

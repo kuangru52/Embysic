@@ -419,6 +419,8 @@ class LibraryFragment : Fragment() {
                     return@LibraryAdapter
                 }
                 if (item.IsFolder) {
+                    // 注意：下面在新建 Fragment 的 apply 里，getString 会解析到「还没 attach」的新实例上直接崩，先在外面取好
+                    val rootTitle = getString(R.string.library_title)
                     val fragment = LibraryFragment().apply {
                         arguments = Bundle().apply {
                             putString("artist_id", item.Id)
@@ -426,7 +428,7 @@ class LibraryFragment : Fragment() {
                             // 目录路径逐层累加，专辑页那行小字不用文件夹名冒充专辑名
                             putString(
                                 "folder_path",
-                                listOf(folderPath.ifBlank { getString(R.string.library_title) }, item.Name).joinToString(" / "),
+                                listOf(folderPath.ifBlank { rootTitle }, item.Name).joinToString(" / "),
                             )
                         }
                     }

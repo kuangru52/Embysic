@@ -614,6 +614,9 @@ class HomeActivity : AppCompatActivity() {
                     
                     val startIndex = mediaItems.indexOfFirst { it.mediaId == currentId }.coerceAtLeast(0)
                     withContext(Dispatchers.Main) {
+                        // 冷启动只恢复队列和进度，不能自己出声：ExoPlayer 建好后 playWhenReady 默认是 true，
+                        // 一 prepare 就会立刻播。先按回暂停，再装队列。
+                        controller.playWhenReady = false
                         controller.setMediaItems(mediaItems, startIndex, (item.UserData?.PlaybackPositionTicks ?: 0L) / 10000)
                         controller.prepare()
                     }

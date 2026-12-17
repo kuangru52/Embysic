@@ -20,8 +20,8 @@ android {
         applicationId = "com.kuangru52.embysic"
         minSdk = 24
         targetSdk = 36
-        versionCode = 454
-        versionName = "4.54"
+        versionCode = 458
+        versionName = "4.58"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

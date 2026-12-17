@@ -296,6 +296,8 @@ class LibraryFragment : Fragment() {
                         artist = albumArtist.value,
                         tracks = albumTracks.value,
                         coverUrls = albumCoverUrls.value,
+                        serverUrl = serverUrl,
+                        accessToken = accessToken,
                         isDark = fgIsDark,
                         playingMediaId = playingMediaId.value,
                         isPlaying = playingIsPlaying.value,

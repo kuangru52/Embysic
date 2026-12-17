@@ -301,7 +301,7 @@ class TabletPlayerHandler(
         val imageUrl = "$serverUrl/emby/Items/$itemId/Images/Primary?MaxWidth=800&api_key=$accessToken"
         // 没有真封面时不要再往 404 的地址上撞，先看本地补过的封面，再决定要不要去网易云拉
         val hasEmbyArt = metadata.extras?.getBoolean("has_primary_image", false) ?: false
-        val cachedCover = CoverResolver.coverFile(activity, itemId).takeIf { it.exists() }
+        val cachedCover = CoverResolver.coverFile(activity, itemId).takeIf { it.exists() && it.length() > 0 }
 
         val imageModel: Any? = when {
             cachedCover != null -> cachedCover
@@ -491,7 +491,7 @@ class TabletPlayerHandler(
                         val hasEmbyArt = metadata.extras?.getBoolean("has_primary_image", false) ?: false
                         val imageUrl = metadata.extras?.getString("image_url")
                         val baseId = newItem.mediaId.substringBefore('_')
-                        val cached = CoverResolver.coverFile(activity, baseId).takeIf { it.exists() }
+                        val cached = CoverResolver.coverFile(activity, baseId).takeIf { it.exists() && it.length() > 0 }
                         // 本地缓存最可信：Emby 那个地址可能是空壳专辑的 404，不能压住真图
                         if (cached != null) {
                             if (currentTag != cached.path) {

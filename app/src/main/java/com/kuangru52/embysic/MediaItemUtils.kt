@@ -326,9 +326,21 @@ object MediaItemUtils {
         val dir = File(context.cacheDir, "covers")
         if (!dir.exists()) dir.mkdirs()
         val file = File(dir, "$itemId.jpg")
+        // 先写临时文件再原子改名：进程被杀时不会留下半截 jpg，
+        // 否则下次所有页面都以为「已经有封面」，再也不会联网补图。
+        val tmp = File(dir, "$itemId.jpg.tmp")
         return try {
-            FileOutputStream(file).use {
+            FileOutputStream(tmp).use {
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)
+            }
+            if (tmp.length() < 1024L) {
+                tmp.delete()
+                return null
+            }
+            if (file.exists()) file.delete()
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+                return null
             }
             val path = file.absolutePath
             context.getSharedPreferences("netease_covers", Context.MODE_PRIVATE).edit {
@@ -337,6 +349,7 @@ object MediaItemUtils {
             path
         } catch (e: Exception) {
             e.printStackTrace()
+            tmp.delete()
             null
         }
     }

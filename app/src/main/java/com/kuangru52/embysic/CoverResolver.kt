@@ -7,6 +7,7 @@ import android.util.Log
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import coil.request.ErrorResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,9 @@ object CoverResolver {
     private const val TAG = "CoverResolver"
     private const val COVER_PARAM = "?param=300y300"
 
+    /** 小于这个体积的「封面」一定是坏文件（真实 300px JPEG 普遍 5KB 以上） */
+    private const val MIN_COVER_BYTES = 1024L
+
     /** 正在请求的条目，避免列表滚动时同一条目被打多次 */
     private val inFlight = Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -43,6 +47,9 @@ object CoverResolver {
     /** 全局并发闸门：一次滚动可能几十行同时缺图，放开会把网易云打成限流 */
     private val gate = Semaphore(2)
 
+    /** Emby 候选地址的闸门：取的是自己的服务器，可以宽一点，否则一屏曲目要排队很久 */
+    private val embyGate = Semaphore(4)
+
     private val _version = MutableStateFlow(0)
 
     /** 每补到一张图 +1，UI 用它当 remember key 重新读本地文件 */
@@ -52,7 +59,53 @@ object CoverResolver {
         File(File(context.cacheDir, "covers"), "$itemId.jpg")
 
     fun hasCover(context: Context, itemId: String): Boolean =
-        itemId.isNotBlank() && coverFile(context, itemId).exists()
+        itemId.isNotBlank() && coverFile(context, itemId).let { it.exists() && it.length() > 0 }
+
+    /**
+     * 体检本地封面缓存。
+     *
+     * 老版本在「取到图就算数」的地方会把半截文件、0 字节文件也落盘，
+     * 之后所有页面看到 `文件存在` 就直接拿它当封面、不再联网补图，
+     * 显示端解码失败 → 永远停在占位海报上。启动时清一遍，坏的删掉自然会被重新补。
+     */
+    suspend fun pruneBrokenCovers(context: Context) = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "covers")
+        if (!dir.isDirectory) return@withContext
+        val files = dir.listFiles() ?: return@withContext
+        var removed = 0
+        for (file in files) {
+            if (!file.isFile) continue
+            if (file.name.endsWith(".tmp")) {
+                if (file.delete()) removed++
+                continue
+            }
+            val broken = file.length() < MIN_COVER_BYTES || run {
+                val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts)
+                if (opts.outWidth <= 0 || opts.outHeight <= 0) {
+                    true
+                } else {
+                    // 抽小图判纯白，避免把「Emby 的白板图」当封面留着
+                    val small = android.graphics.BitmapFactory.decodeFile(
+                        file.absolutePath,
+                        android.graphics.BitmapFactory.Options().apply {
+                            inSampleSize = (maxOf(opts.outWidth, opts.outHeight) / 96).coerceAtLeast(1)
+                        },
+                    )
+                    val blank = small == null || isBlankImage(small)
+                    small?.recycle()
+                    blank
+                }
+            }
+            if (broken) {
+                if (file.delete()) removed++
+            }
+        }
+        if (removed > 0) {
+            Log.w(TAG, "pruned $removed broken covers")
+            bump()
+        }
+    }
 
     private fun bump() {
         _version.value = _version.value + 1
@@ -78,9 +131,11 @@ object CoverResolver {
         if (failed.contains(itemId)) return false
         if (!inFlight.add(itemId)) return false
 
+        Log.w(TAG, "ensure $itemId title=$title artist=$artist album=$album")
+
         return try {
             val bitmap = gate.withPermit { queryCover(app, title, artist, album) }
-            if (bitmap == null) {
+            if (bitmap == null || isBlankImage(bitmap)) {
                 failed.add(itemId)
                 false
             } else {
@@ -134,7 +189,13 @@ object CoverResolver {
 
         return try {
             for (url in candidates.distinct()) {
-                val bitmap = loadBitmap(app, url, neteaseSizing = false) ?: continue
+                // 专辑页一屏几十首会同时缺图，闸门别把服务端打满（自己服务器，放 4 路）
+                val bitmap = embyGate.withPermit { loadBitmap(app, url, neteaseSizing = false) } ?: continue
+                // Emby 对空壳专辑有时会回一张纯白图（200 + 全白像素），存下来就永远挡住网易云兜底
+                if (isBlankImage(bitmap)) {
+                    Log.w(TAG, "blank candidate $url")
+                    continue
+                }
                 withContext(Dispatchers.IO) { MediaItemUtils.saveCoverToFile(app, itemId, bitmap) }
                 bump()
                 return true
@@ -158,7 +219,13 @@ object CoverResolver {
         if (cleanTitle.isEmpty()) return null
 
         val api = RetrofitClient.neteaseApi
+        // 多艺术家（"邵夷贝, GALA"）整个塞进搜索词会把结果打到别的歌上，再单独用第一位艺术家补一条
+        val firstArtist = artist
+            ?.split(',', '、', '/', '&', ';', '；')
+            ?.firstOrNull()
+            ?.trim()
         val queries = buildList {
+            if (!firstArtist.isNullOrBlank() && !isUnknown(firstArtist)) add("$cleanTitle $firstArtist")
             if (!artist.isNullOrBlank() && !isUnknown(artist)) add("$cleanTitle $artist")
             if (!album.isNullOrBlank() && !isUnknown(album) && !album.equals(title, ignoreCase = true)) {
                 add("$cleanTitle $album")
@@ -175,7 +242,10 @@ object CoverResolver {
             // 借用歌词那套打分，但必须再过一道「歌名/艺术家确实对得上」的校验，
             // 否则 findBestMatch 在全是陌生结果时也会硬塞一个回来。
             val best = LyricUtils.findBestMatch(songs, cleanTitle, artist, album, 0L) ?: continue
-            if (!looksLikeSameSong(best, cleanTitle, artist)) continue
+            if (!looksLikeSameSong(best, cleanTitle, artist)) {
+                Log.w(TAG, "netease reject $query -> ${best.name} / ${best.artists?.joinToString { it.name }}")
+                continue
+            }
 
             val detail = runCatching { api.getSongDetail("[{\"id\":${best.id}}]") }.getOrNull()
             val picUrl = detail?.songs?.firstOrNull()?.al?.picUrl
@@ -183,8 +253,11 @@ object CoverResolver {
                 ?.takeIf { it.isNotBlank() }
                 ?: continue
 
+            Log.w(TAG, "netease hit $query -> $picUrl")
+
             loadBitmap(context, picUrl)?.let { return it }
         }
+        Log.w(TAG, "netease miss: title=$cleanTitle artist=$artist album=$album")
         return null
     }
 
@@ -216,10 +289,49 @@ object CoverResolver {
         return if (result is SuccessResult) {
             (result.drawable as? BitmapDrawable)?.bitmap
         } else {
+            Log.w(TAG, "load failed ${sized.take(90)} -> ${(result as? ErrorResult)?.throwable?.message}")
             null
         }
     }
 
     private fun isUnknown(value: String): Boolean =
         value.contains("未知") || value.contains("Unknown", ignoreCase = true)
+
+    /**
+     * 判断一张图是不是「没有内容的白板」。
+     *
+     * Emby 对没有封面的空壳专辑，有时不是 404，而是 200 回一张全白图片；
+     * 这种图存进缓存后，所有页面都以为封面已经有了，网易云兜底就再也不会触发
+     * （表现就是唱片中间、列表缩略图是一块纯白）。抽 9×9 个点看亮度起伏即可。
+     */
+    fun isBlankImage(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return true
+        var minL = 255
+        var maxL = 0
+        var sum = 0L
+        var count = 0
+        val stepX = (w / 8).coerceAtLeast(1)
+        val stepY = (h / 8).coerceAtLeast(1)
+        var x = 0
+        while (x < w) {
+            var y = 0
+            while (y < h) {
+                val c = bitmap.getPixel(x, y)
+                val l = (0.299f * android.graphics.Color.red(c) +
+                    0.587f * android.graphics.Color.green(c) +
+                    0.114f * android.graphics.Color.blue(c)).toInt()
+                if (l < minL) minL = l
+                if (l > maxL) maxL = l
+                sum += l
+                count++
+                y += stepY
+            }
+            x += stepX
+        }
+        if (count == 0) return true
+        val avg = sum / count
+        return (maxL - minL) <= 6 && avg >= 240
+    }
 }

@@ -50,6 +50,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -63,6 +64,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -432,6 +434,9 @@ fun PlayerComposeScreen(
                         artist = artist,
                         album = album,
                         durationMs = safeDuration,
+                        // 封面统一交给 CoverResolver（有候选链 + 匹配校验），
+                        // 这里只取歌词，免得把搜错的歌的封面写进缓存
+                        skipCover = true,
                         onLyricsReady = { lines -> lyricsLines = lines }
                     )
                 }
@@ -474,7 +479,7 @@ fun PlayerComposeScreen(
         val extraImageUrl = metadata?.extras?.getString("image_url")?.takeIf { it.isNotBlank() }
 
         LaunchedEffect(itemId, coverVersion, hasEmbyArt, artworkUri) {
-            if (itemId.isNotEmpty() && !coverFile.exists()) {
+            if (itemId.isNotEmpty() && !CoverResolver.hasCover(context, itemId)) {
                 // 先按 Emby 的候选地址逐张试（自己/专辑/父文件夹），全都取不到再去网易云。
                 // 「服务端说有图」不再等于「这张图能显示」：空壳专辑的地址照样 404。
                 val candidates = metadata?.extras?.getStringArrayList("image_candidates").orEmpty()
@@ -485,7 +490,7 @@ fun PlayerComposeScreen(
         }
 
         val coverModel: Any? = when {
-            coverFile.exists() -> coverFile
+            CoverResolver.hasCover(context, itemId) -> coverFile
             hasEmbyArt && artworkUri != null -> artworkUri
             hasEmbyArt && !extraImageUrl.isNullOrBlank() -> extraImageUrl
             artworkUri != null -> artworkUri
@@ -494,10 +499,17 @@ fun PlayerComposeScreen(
         }
 
         // 2. 主内容区域
+        // 播放页是一个 LAYOUT_NO_LIMITS 的全屏弹窗，rootWindowInsets 在这里经常给 0，
+        // 光靠 statusBarsPadding() 会让歌词一路画到时间/Wi-Fi/电池底下。
+        // 所以取「系统甜点值」和「inset 值」里更大的那个，保证内容永远从状态栏下方开始。
+        val insetTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val sysBarTopDp = with(LocalDensity.current) { statusBarHeightPx(context).toDp() }
+        val contentTopPadding = if (insetTopDp > sysBarTopDp) insetTopDp else sysBarTopDp
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .padding(top = contentTopPadding)
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
         ) {
@@ -605,7 +617,9 @@ fun PlayerComposeScreen(
                             state = listState,
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxHeight(),
+                                .fillMaxHeight()
+                                // 歌词往上滚时在歌区边界就裁掉，别画到状态栏和唱片上面
+                                .clipToBounds(),
                             contentPadding = PaddingValues(vertical = 120.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {

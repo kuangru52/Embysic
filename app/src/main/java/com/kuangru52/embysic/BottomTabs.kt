@@ -125,7 +125,7 @@ fun BottomTabs(
         if (mediaId.isBlank()) {
             null
         } else {
-            CoverResolver.coverFile(hostContext, mediaId).takeIf { it.exists() }
+            CoverResolver.coverFile(hostContext, mediaId).takeIf { it.exists() && it.length() > 0 }
         }
     }
 

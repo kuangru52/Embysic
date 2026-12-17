@@ -158,6 +158,8 @@ class HomeActivity : AppCompatActivity() {
 
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // 启动时体检本地封面缓存：坏图/半截图删掉，否则页面会一直拿它当封面、永远不联网补
+        lifecycleScope.launch(Dispatchers.IO) { CoverResolver.pruneBrokenCovers(this@HomeActivity) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.decorView.isForceDarkAllowed = false
         }
@@ -958,6 +960,15 @@ fun HomeScreen(
                     factory = { context ->
                         FrameLayout(context).apply {
                             id = R.id.fragment_container
+                            // 页面内容一律不许钻到状态栏底下：把容器整体裁到状态栏以下，
+                            // 列表再怎么上滑也只到时间/Wi-Fi/电池那一条的下沿为止。
+                            val statusTop = statusBarHeightPx(context)
+                            outlineProvider = object : android.view.ViewOutlineProvider() {
+                                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                                    outline.setRect(0, statusTop, view.width, view.height)
+                                }
+                            }
+                            clipToOutline = true
                             post { onContainerReady() }
                         }
                     },
@@ -1075,6 +1086,14 @@ fun HomeScreenPreviewContent(isTabletLandscape: Boolean) {
             )
         }
     }
+}
+
+/** 状态栏在像素上的高度（含挖孔屏）；读不到时退回 24dp。 */
+internal fun statusBarHeightPx(context: android.content.Context): Int {
+    val res = context.resources
+    val resId = res.getIdentifier("status_bar_height", "dimen", "android")
+    val fromRes = if (resId > 0) res.getDimensionPixelSize(resId) else 0
+    return if (fromRes > 0) fromRes else (24 * res.displayMetrics.density).toInt()
 }
 
 @Suppress("UnstableApiUsage")

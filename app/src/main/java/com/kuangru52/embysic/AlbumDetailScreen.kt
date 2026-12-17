@@ -36,6 +36,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +52,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 
 /**
  * Honey Bead "单张专辑播放详情"：蜂蜜页头里放封面 + eyebrow + 大标题 + 歌手 + 曲目统计，
@@ -70,6 +74,8 @@ fun AlbumDetailScreen(
     artist: String,
     tracks: List<EmbyItem>,
     coverUrls: List<String>,
+    serverUrl: String,
+    accessToken: String,
     isDark: Boolean,
     playingMediaId: String?,
     isPlaying: Boolean,
@@ -83,6 +89,9 @@ fun AlbumDetailScreen(
     val totalMs = tracks.sumOf { ((it.RunTimeTicks ?: 0L) / 10_000L) }
     val totalMin = (totalMs / 60_000L).coerceAtLeast(0L)
     val playingBaseId = playingMediaId?.substringBefore('_')
+    // 这一层是「一张专辑」还是「合集杂文件夹」：后者每首属于不同专辑，
+    // 不能拿文件夹封面顶替（会把 20 多首不同的歌统统显示成同一张图）。
+    val singleAlbum = tracks.mapNotNull { it.Album?.takeIf { name -> name.isNotBlank() } }.distinct().size <= 1
     // -1 = 没有行处于「长按待删除」状态
     var deletePos by remember { mutableIntStateOf(-1) }
 
@@ -131,6 +140,9 @@ fun AlbumDetailScreen(
                 val isCurrent = playingBaseId != null && playingBaseId == track.Id
                 AlbumTrackRow(
                     track = track,
+                    serverUrl = serverUrl,
+                    accessToken = accessToken,
+                    allowFolderFallback = singleAlbum,
                     isDark = isDark,
                     isCurrent = isCurrent,
                     isPlaying = isCurrent && isPlaying,
@@ -367,6 +379,9 @@ private fun AlbumActionButton(
 @Composable
 private fun AlbumTrackRow(
     track: EmbyItem,
+    serverUrl: String,
+    accessToken: String,
+    allowFolderFallback: Boolean,
     isDark: Boolean,
     isCurrent: Boolean,
     isPlaying: Boolean,
@@ -426,7 +441,19 @@ private fun AlbumTrackRow(
                 }
             }
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
+
+            // 每首歌自己的封面：单张专辑的文件夹里是全一样的图，合集杂文件夹则是各首不同的图
+            TrackThumb(
+                track = track,
+                serverUrl = serverUrl,
+                accessToken = accessToken,
+                allowFolderFallback = allowFolderFallback,
+                artist = trackArtist,
+                isDark = isDark,
+            )
+
+            Spacer(Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -482,6 +509,62 @@ private fun AlbumTrackRow(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * 曲目行左侧的小封面。
+ *
+ * 先读本地缓存（`cache/covers/{歌曲id}.jpg`），没有就按「自身图 → 继承图 → 专辑图 → 父文件夹图」
+ * 逐张去 Emby 试，全失败再让网易云补；用的是和迷你条/播放页同一份缓存，
+ * 所以一首歌在哪里补到的图，别的地方立刻也能用。
+ */
+@Composable
+private fun TrackThumb(
+    track: EmbyItem,
+    serverUrl: String,
+    accessToken: String,
+    allowFolderFallback: Boolean,
+    artist: String,
+    isDark: Boolean,
+) {
+    val context = LocalContext.current
+    val coverVersion by CoverResolver.version.collectAsState()
+    val localCover = remember(track.Id, coverVersion) {
+        CoverResolver.coverFile(context, track.Id).takeIf { it.exists() && it.length() > 0 }
+    }
+    val candidates = remember(track.Id, serverUrl, accessToken, allowFolderFallback) {
+        val all = track.primaryImageCandidates(serverUrl, accessToken, 300)
+        // 合集文件夹里每首歌属于不同专辑，父文件夹那张图不是它的封面，别拿来顶替
+        if (allowFolderFallback) all else all.filterNot { it.contains("/Items/${track.ParentId}/") }
+    }
+
+    LaunchedEffect(track.Id, coverVersion) {
+        if (localCover == null) {
+            if (!CoverResolver.ensureFromCandidates(context, track.Id, candidates)) {
+                CoverResolver.ensure(context, track.Id, track.Name, artist, track.Album)
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(HoneyBead.artShape),
+    ) {
+        HoneyAlbumPoster(seed = track.Name ?: track.Id, isDark = isDark, modifier = Modifier.fillMaxSize())
+        val model = localCover ?: candidates.firstOrNull()
+        if (model != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(model)
+                    .crossfade(enable = true)
+                    .build(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
         }
     }
 }

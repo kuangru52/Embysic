@@ -228,8 +228,9 @@ class PlayerDialogFragment : BottomSheetDialogFragment() {
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            // 只做竖直位移，全程不透明：下滑时不应该变半透明
-                            translationY = slideY.value + dragPx
+                            // 只做竖直位移，全程不透明：下滑时不应该变半透明。
+                            // 夹在 0 以上：回弹不能把整页顶上去，否则歌词会被顶进状态栏
+                            translationY = (slideY.value + dragPx).coerceAtLeast(0f)
                         },
                 ) {
                     val settleBack: () -> Unit = {
@@ -237,7 +238,8 @@ class PlayerDialogFragment : BottomSheetDialogFragment() {
                             androidx.compose.animation.core.animate(
                                 initialValue = dragPx,
                                 targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.7f, stiffness = 380f),
+                                // 不给回弹留过冲量：过冲就是「词往时间上撞」的那一下
+                                animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
                             ) { value, _ -> dragPx = value }
                         }
                     }

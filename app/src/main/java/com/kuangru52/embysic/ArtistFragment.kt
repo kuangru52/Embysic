@@ -32,6 +32,11 @@ class ArtistFragment : Fragment() {
     private var accessToken: String = ""
     private var userId: String = ""
 
+    // 列表滚动联动页头收起
+    private val headerCollapse = CollapsingHeaderState()
+    private var listContainer: RecyclerView? = null
+    private var statusTopInsetPx = 0
+
     private val authHeader: String
         get() {
             val ctx = context ?: return ""
@@ -70,7 +75,9 @@ class ArtistFragment : Fragment() {
 
                         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
                             val systemBars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                            statusTopInsetPx = systemBars.top
                             rv.setPadding(side, systemBars.top + headerPx, side, bottomPx)
+                            listContainer = rv
                             insets
                         }
 
@@ -85,7 +92,23 @@ class ArtistFragment : Fragment() {
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                HoneyScreenHeader(title = getString(R.string.artists_title), isDark = isDark)
+                // 列表上滑收页头、下滑放页头（和曲库/最近/收藏一致）
+                val headerCollapseAnim = androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = headerCollapse.fraction,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.88f,
+                        stiffness = 480f,
+                    ),
+                    label = "artistHeaderCollapse",
+                )
+                androidx.compose.runtime.SideEffect {
+                    listContainer?.applyCollapsingHeaderInset(statusTopInsetPx, headerCollapseAnim.value)
+                }
+                HoneyScreenHeader(
+                    title = getString(R.string.artists_title),
+                    isDark = isDark,
+                    collapse = headerCollapseAnim.value,
+                )
             }
         }
         return composeView
@@ -118,6 +141,7 @@ class ArtistFragment : Fragment() {
         }
         recyclerView.layoutManager = LinearLayoutManager(context)
         recyclerView.adapter = adapter
+        recyclerView.bindCollapsingHeader(headerCollapse)
     }
 
     private fun loadArtists() {

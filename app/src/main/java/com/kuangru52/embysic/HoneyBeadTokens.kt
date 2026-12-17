@@ -285,15 +285,20 @@ fun HoneyScreenHeader(
     val c = collapse.coerceIn(0f, 1f)
     // 没有 eyebrow 时不再补行高，标题紧贴状态栏，整块页头也压矮
     val baseTop = if (eyebrow.isNullOrBlank()) 8.dp else 18.dp
-    // 收缩时页头本身真的变矮：上下内边距收掉，墨环行高也一起压，
-    // 高度从 66dp 掉到 28dp，列表顶部留白同步跟着减（见 applyCollapsingHeaderInset）。
+    // 上滑时页头整块收掉：内边距压到 0、整体上移并淡出，
+    // 列表顶部留白同步减到 0（见 applyCollapsingHeaderInset），空出的高度直接还给列表。
     val topPadding = baseTop * (1f - c)
-    val bottomPadding = 14.dp - 10.dp * c
+    val bottomPadding = 14.dp * (1f - c)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(start = HoneyBead.margin, end = HoneyBead.margin, top = topPadding, bottom = bottomPadding),
+            .padding(start = HoneyBead.margin, end = HoneyBead.margin, top = topPadding, bottom = bottomPadding)
+            .graphicsLayer {
+                translationY = -c * 26.dp.toPx()
+                // 前 40% 的收起量里就淡完，避免停在「半透明标题压在列表上」的尴尬状态
+                alpha = (1f - c * 2.4f).coerceIn(0f, 1f)
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -327,7 +332,11 @@ fun HoneyScreenHeader(
             modifier = Modifier
                 .size(44.dp - 20.dp * c)
                 .clip(CircleShape)
-                .then(if (onRecordClick != null) Modifier.clickable { onRecordClick() } else Modifier),
+                // 收起来的页头不吃触摸：藏在状态栏边上的不可见按钮最烦人
+                .then(
+                    if (onRecordClick != null && c < 0.5f) Modifier.clickable { onRecordClick() }
+                    else Modifier
+                ),
             contentAlignment = Alignment.Center,
         ) {
             RecordRing(isDark = isDark, modifier = Modifier.size(28.dp - 8.dp * c))

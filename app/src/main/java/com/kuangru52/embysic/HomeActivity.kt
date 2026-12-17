@@ -107,6 +107,9 @@ class HomeActivity : AppCompatActivity() {
         }
 
     private var isTablet: Boolean = false
+
+    /** 重建后只处理一次 Fragment 恢复，避免容器反复重建时把页面拆了又装。 */
+    private var fragmentRestoreHandled = false
     private var tabletPlayerHandler: TabletPlayerHandler? = null
     var isSwipingBack: Boolean = false
 
@@ -329,8 +332,21 @@ class HomeActivity : AppCompatActivity() {
                         Toast.makeText(this@HomeActivity, getString(R.string.saved_search_glass), Toast.LENGTH_SHORT).show()
                     }
                 ) {
-                    if (supportFragmentManager.findFragmentById(R.id.fragment_container) == null) {
-                        switchTab(selectedTab)
+                    // 容器就绪兜底：Activity 被重建（转屏 / 改屏幕参数）时，FragmentManager
+                    // 在 onCreate 阶段先恢复了一次，而那时这个 Compose 容器还不存在，
+                    // 恢复出来的 fragment 没有 view，页面就整片空白。
+                    // 这里把恢复结果清掉、按当前 tab 重新挂一次，保证重建后一定有内容。
+                    if (!fragmentRestoreHandled) {
+                        fragmentRestoreHandled = true
+                        val restored = supportFragmentManager.fragments
+                        if (savedInstanceState != null && restored.isNotEmpty()) {
+                            supportFragmentManager.beginTransaction().apply {
+                                restored.forEach { remove(it) }
+                            }.commitNowAllowingStateLoss()
+                        }
+                        if (supportFragmentManager.findFragmentById(R.id.fragment_container) == null) {
+                            switchTab(selectedTab)
+                        }
                     }
                 }
             }
@@ -938,7 +954,8 @@ fun HomeScreen(
     val homeBackdrop = rememberLayerBackdrop()
     val homeContext = LocalContext.current
     val homeActivity = remember(homeContext) { homeContext.findHomeActivity() }
-    val currentIsDark = if (isTabletLandscape) true else isDark
+    // 平板横屏不再强行切深色：中间播放页一直跟系统主题走，三栏必须同一套底色
+    val currentIsDark = isDark
 
     SideEffect {
         homeActivity?.homeBackdrop = homeBackdrop

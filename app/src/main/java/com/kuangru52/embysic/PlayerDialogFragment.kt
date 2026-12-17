@@ -307,6 +307,8 @@ fun PlayerComposeScreen(
     allowLyricsToggle: Boolean = true,
     applyStatusInset: Boolean = true,
     cornerRadiusOverride: androidx.compose.ui.unit.Dp? = null,
+    // 三栏模式里底色与光晕由外层面板统一画，播放页自己不再铺一层，免得三栏底色不一样
+    drawOwnBackdrop: Boolean = true,
 ) {
     val context = LocalContext.current
     val activity = context as? AppCompatActivity
@@ -467,15 +469,17 @@ fun PlayerComposeScreen(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(cornerRadiusOverride ?: screenCornerRadiusDp))
-            .background(p.canvas)
+            .then(if (drawOwnBackdrop) Modifier.background(p.canvas) else Modifier)
             .clickable { if (allowLyricsToggle && isLyricsVisible) isLyricsVisible = false }
     ) {
         // 1. Honey Bead 底色光晕（替代原来的模糊封面背景）
-        HoneyGlowBackdrop(
-            isDark = isDark,
-            modifier = Modifier.fillMaxSize(),
-            glowHeightFraction = 0.5f,
-        )
+        if (drawOwnBackdrop) {
+            HoneyGlowBackdrop(
+                isDark = isDark,
+                modifier = Modifier.fillMaxSize(),
+                glowHeightFraction = 0.5f,
+            )
+        }
 
         val coverVersion by CoverResolver.version.collectAsState()
         val coverFile = remember(itemId, coverVersion) { CoverResolver.coverFile(context, itemId) }

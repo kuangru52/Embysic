@@ -28,6 +28,7 @@
     <string name="folder_count_folders">%1$d folders</string>
 
     <!-- Status and Messages -->
+    <string name="lyrics">Lyrics</string>
     <string name="loading_lyrics">Loading lyrics…</string>
     <string name="transcoding">Transcoding: %1$s %2$dkbps</string>
     <string name="source_playback">Source: %1$s %2$dkbps</string>

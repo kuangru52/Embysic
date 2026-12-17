@@ -303,6 +303,10 @@ fun PlayerComposeScreen(
     onPullDown: ((Float) -> Unit)? = null,
     onPullRelease: (() -> Unit)? = null,
     onPullCancel: (() -> Unit)? = null,
+    // 平板三栏用：中栏常驻播放页，不点唱片切歌词、不吃系统状态栏留白、圆角由外层面板决定
+    allowLyricsToggle: Boolean = true,
+    applyStatusInset: Boolean = true,
+    cornerRadiusOverride: androidx.compose.ui.unit.Dp? = null,
 ) {
     val context = LocalContext.current
     val activity = context as? AppCompatActivity
@@ -462,9 +466,9 @@ fun PlayerComposeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(screenCornerRadiusDp))
+            .clip(RoundedCornerShape(cornerRadiusOverride ?: screenCornerRadiusDp))
             .background(p.canvas)
-            .clickable { if (isLyricsVisible) isLyricsVisible = false }
+            .clickable { if (allowLyricsToggle && isLyricsVisible) isLyricsVisible = false }
     ) {
         // 1. Honey Bead 底色光晕（替代原来的模糊封面背景）
         HoneyGlowBackdrop(
@@ -506,7 +510,8 @@ fun PlayerComposeScreen(
         // 所以取「系统甜点值」和「inset 值」里更大的那个，保证内容永远从状态栏下方开始。
         val insetTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val sysBarTopDp = with(LocalDensity.current) { statusBarHeightPx(context).toDp() }
-        val contentTopPadding = if (insetTopDp > sysBarTopDp) insetTopDp else sysBarTopDp
+        val contentTopPadding = if (!applyStatusInset) 0.dp
+        else if (insetTopDp > sysBarTopDp) insetTopDp else sysBarTopDp
 
         Column(
             modifier = Modifier
@@ -525,6 +530,7 @@ fun PlayerComposeScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
+                val boxHeight = maxHeight
                 val discBottom = maxHeight / 2 + 30.dp + 156.dp
                 val gapBelowDisc = maxHeight - discBottom
                 val hintY = if (gapBelowDisc > 32.dp) {
@@ -539,10 +545,21 @@ fun PlayerComposeScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .offset(y = 30.dp)
-                            .clickable { isLyricsVisible = true }
+                            .clickable(enabled = allowLyricsToggle) { isLyricsVisible = true }
                             .pullDownToDismiss(onPullDown, onPullRelease, onPullCancel),
                         contentAlignment = Alignment.Center
                     ) {
+                        // 唱片区整体等比缩放：平板中栏比手机矮，唱针不至于顶出卡片被切掉
+                        val fitScale = ((boxHeight / 2) / 230.dp).coerceIn(0.5f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .requiredSize(310.dp)
+                                .graphicsLayer {
+                                    scaleX = fitScale
+                                    scaleY = fitScale
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
                         // 1. 唱片盘框 Ring (310dp x 310dp)
                         Surface(
                             shape = CircleShape,
@@ -595,6 +612,7 @@ fun PlayerComposeScreen(
                                     transformOrigin = TransformOrigin(25f / 132f, 25f / 161f)
                                 }
                         )
+                        }
                     }
                 } else {
                     // 歌词区：中间歌词列表自己滚动；两侧空白点一下回唱片、下滑收起播放页

@@ -218,6 +218,7 @@ class HomeActivity : AppCompatActivity() {
                     onShowPlayer = { showPlayer() },
                     onLibraryScan = { scanLibrary() },
                     mediaController = mediaController,
+                    apiService = apiService,
                     isDevMode = isDevMode,
                     showGlassTuningDialog = showGlassTuningDialog,
                     updateRelease = pendingUpdate,
@@ -897,6 +898,7 @@ fun HomeScreen(
     onShowPlayer: () -> Unit,
     onLibraryScan: () -> Unit,
     mediaController: MediaController?,
+    apiService: EmbyApiService? = null,
     isDevMode: Boolean,
     showGlassTuningDialog: Boolean,
     // 发现新版本时的液态玻璃弹窗
@@ -942,71 +944,89 @@ fun HomeScreen(
         homeActivity?.homeBackdrop = homeBackdrop
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // Layer 0: Honey Bead 底色光晕（整页底）
         HoneyGlowBackdrop(isDark = currentIsDark, modifier = Modifier.fillMaxSize())
 
-        // Layer 1 (底层): 页面容器 -> 挂载 Modifier.layerBackdrop(homeBackdrop) 实时抓取像素画面供底栏采样！
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (!isPreview) Modifier.layerBackdrop(homeBackdrop) else Modifier),
-        ) {
-            if (isPreview) {
-                HoneyGlowBackdrop(isDark = currentIsDark, modifier = Modifier.fillMaxSize())
-            } else {
-                // 1.1 Fragment 容器（包含 LibraryFragment, RecentFragment, SwipeBackLayout 等）
-                AndroidView(
-                    factory = { context ->
-                        FrameLayout(context).apply {
-                            id = R.id.fragment_container
-                            // 页面内容一律不许钻到状态栏底下：把容器整体裁到状态栏以下，
-                            // 列表再怎么上滑也只到时间/Wi-Fi/电池那一条的下沿为止。
-                            val statusTop = statusBarHeightPx(context)
-                            outlineProvider = object : android.view.ViewOutlineProvider() {
-                                override fun getOutline(view: View, outline: android.graphics.Outline) {
-                                    outline.setRect(0, statusTop, view.width, view.height)
+        // 平板横屏 + 够宽 -> 左中右三栏；其余情况还是手机那一套
+        val threePane = isTabletLandscape && maxWidth >= 900.dp
+
+        // 「手机竖屏那一套」：fragment 容器 + 常驻玻璃底栏。三栏模式下整块塞进左栏。
+        val phonePane: @Composable (Modifier, Int) -> Unit = { outerModifier, clipTopPx ->
+            Box(modifier = outerModifier) {
+                // Layer 1 (底层): 页面容器 -> 挂载 Modifier.layerBackdrop(homeBackdrop) 实时抓取像素画面供底栏采样！
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (!isPreview) Modifier.layerBackdrop(homeBackdrop) else Modifier),
+                ) {
+                    if (isPreview) {
+                        HoneyGlowBackdrop(isDark = currentIsDark, modifier = Modifier.fillMaxSize())
+                    } else {
+                        // 1.1 Fragment 容器（包含 LibraryFragment, RecentFragment, SwipeBackLayout 等）
+                        AndroidView(
+                            factory = { context ->
+                                FrameLayout(context).apply {
+                                    id = R.id.fragment_container
+                                    // 页面内容一律不许钻到状态栏底下：把容器整体裁到状态栏以下，
+                                    // 列表再怎么上滑也只到时间/Wi-Fi/电池那一条的下沿为止。
+                                    // 三栏模式里左栏自己已经避开了状态栏，所以裁切线给 0。
+                                    val statusTop = clipTopPx
+                                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                                        override fun getOutline(view: View, outline: android.graphics.Outline) {
+                                            outline.setRect(0, statusTop, view.width, view.height)
+                                        }
+                                    }
+                                    clipToOutline = true
+                                    post { onContainerReady() }
                                 }
-                            }
-                            clipToOutline = true
-                            post { onContainerReady() }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+
+                // Layer 2 & 3 (中层玻璃底座 + 顶层前景内容): 底栏在所有标签页常驻（含「我的」）
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter),
+                ) {
+                    BottomTabs(
+                        controller = mediaController,
+                        selectedTab = selectedTab,
+                        onPlayerClick = onShowPlayer,
+                        onNavigation = onTabSelected,
+                        onLibraryScan = onLibraryScan,
+                        isDevMode = isDevMode,
+                        isDark = currentIsDark,
+                        onOpenGlassTuning = onOpenGlassTuning,
+                        cornerRadius = glassCornerRadius,
+                        blurRadius = glassBlurRadius,
+                        refractionAmount = glassRefractionAmount,
+                        refractionHeight = glassRefractionHeight,
+                        bleedAmount = glassBleedAmount,
+                        bleedOpacity = glassBleedOpacity,
+                        chromaMultiplier = glassChromaMultiplier,
+                        contrast = glassContrast,
+                        whitePoint = glassWhitePoint,
+                        backdrop = homeBackdrop,
+                        miniBarAlpha = homeActivity?.playerTransition ?: 1f,
+                        onMiniBarBounds = { rect -> homeActivity?.miniPlayerBounds = rect },
+                    )
+                }
             }
         }
 
-        // Layer 2 & 3 (中层玻璃底座 + 顶层前景内容): 底栏在所有标签页常驻（含「我的」）
-        run {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter),
-            ) {
-                BottomTabs(
-                    controller = mediaController,
-                    selectedTab = selectedTab,
-                    onPlayerClick = onShowPlayer,
-                    onNavigation = onTabSelected,
-                    onLibraryScan = onLibraryScan,
-                    isDevMode = isDevMode,
-                    isDark = currentIsDark,
-                    onOpenGlassTuning = onOpenGlassTuning,
-                    cornerRadius = glassCornerRadius,
-                    blurRadius = glassBlurRadius,
-                    refractionAmount = glassRefractionAmount,
-                    refractionHeight = glassRefractionHeight,
-                    bleedAmount = glassBleedAmount,
-                    bleedOpacity = glassBleedOpacity,
-                    chromaMultiplier = glassChromaMultiplier,
-                    contrast = glassContrast,
-                    whitePoint = glassWhitePoint,
-                    backdrop = homeBackdrop,
-                    miniBarAlpha = homeActivity?.playerTransition ?: 1f,
-                    onMiniBarBounds = { rect -> homeActivity?.miniPlayerBounds = rect },
-                )
-            }
+        if (threePane) {
+            TabletThreePane(
+                player = mediaController,
+                apiService = apiService,
+                isDark = currentIsDark,
+                modifier = Modifier.fillMaxSize(),
+            ) { paneModifier -> phonePane(paneModifier, 0) }
+        } else {
+            phonePane(Modifier.fillMaxSize(), statusBarHeightPx(homeContext))
         }
 
         // Layer 4 (最外层/调参 Overlay)

@@ -515,7 +515,8 @@ fun PlayerComposeScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
+            // 歌词页不留额外空档：裁切线要正好压在状态栏下沿，和列表页一样齐
+            Spacer(modifier = Modifier.height(if (isLyricsVisible) 0.dp else 16.dp))
 
             // 中间唱片区 / 歌词区（提示文字要落在唱片底部到歌名之间的正中）
             BoxWithConstraints(
